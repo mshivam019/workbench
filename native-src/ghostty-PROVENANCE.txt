@@ -1,0 +1,73 @@
+Workbench terminal JNI and native build
+
+The JNI implementation in ghostty_jni.c and the selected Java terminal/view
+components were written by Safzan Pirani. The author authorized public
+redistribution of the selected code under Apache-2.0 without the original
+project branding. Copyright attribution remains in the source and NOTICE.
+The selected source revision was b810542ce9694f54e37d850c86aef7b293b97f19.
+Workbench changed the JNI package, library name, source layout and build entry
+point. These changes do not change Ghostty's license.
+
+Ghostty terminal core (libghostty-vt)
+  Repository: https://github.com/ghostty-org/ghostty
+  Commit: 6ba144158577d033ccb6ed4b574e4013957c9161
+  Source: https://codeload.github.com/ghostty-org/ghostty/tar.gz/6ba144158577d033ccb6ed4b574e4013957c9161
+  License: MIT; retain assets/licenses/ghostty-MIT.txt and upstream notices.
+  The full Ghostty source is not vendored in this repository. Retain the pinned
+  source archive and fetched build dependencies in the release source materials.
+
+Build dependencies
+  Linux x86_64, Bash, Zig 0.17.0, Android NDK with API 30 support.
+  The Workbench recipe defaults to NDK 28.2.13676358, already used by build.sh.
+  The original terminal-core build used NDK 29.0.14206865. The v1.1.0
+  replacement binding/core build used NDK 28.2.13676358 and Zig 0.17.0.
+  Zig archive: https://ziglang.org/download/0.17.0/zig-x86_64-linux-0.17.0.tar.xz
+  Archive size: 57332648 bytes
+  SHA256: 1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026
+  The Ghostty archive endpoint does not advertise a Content-Length. Ghostty's
+  build.zig.zon pins further dependencies; keep their licenses and source too.
+  Retained Ghostty archive SHA256:
+    8174df6ff0ee9697e7ab663f3c9ea2cd91dd85d7be5903847486c289f1c932e8
+  The v1.1.0 source bundle includes that archive, Zig's supporting library
+  sources/license and eight fetched package archives for this terminal build.
+
+Rebuild
+  Extract the pinned Ghostty source and Zig archive outside tracked app source.
+  Set GHOSTTY_SOURCE to the extracted Ghostty directory and ZIG to the compiler.
+  Set ANDROID_NDK_HOME if using a different installed NDK. Then run:
+
+    WORKBENCH_GHOSTTY_ALLOW_FETCH=1 \
+      GHOSTTY_SOURCE=/absolute/path/to/ghostty \
+      ZIG=/absolute/path/to/zig \
+      ANDROID_NDK_HOME=/absolute/path/to/ndk/28.2.13676358 \
+      bash native-src/build-ghostty.sh
+
+  The release integrator recorded successful execution of that command for
+  v1.1.0, including cached repetitions. No standalone Ghostty build log or
+  bit-reproducibility result accompanies that report. build.sh and Gradle's
+  normal preBuild do not rebuild Ghostty; run the command explicitly.
+  The output is native/arm64-v8a/libworkbenchghostty.so, with JNI entry points under
+  Java_dev_pocket_workbench_ghostty_GhosttyTerminal_. No private checkout is
+  needed. Only arm64-v8a is built, matching the application's ABI filter.
+
+  The script does not download Ghostty or Zig. It currently requires
+  WORKBENCH_GHOSTTY_ALLOW_FETCH=1 and lets Zig resolve pinned packages, reusing
+  populated caches when available. It does not offer a guaranteed offline
+  mode or use ZIG_PACKAGE_DIR. The source bundle supplies both fetched
+  archives and extracted Zig package trees for reuse; build.zig.zon files
+  retain the upstream URLs and content hashes.
+  WORKBENCH_GHOSTTY_CACHE selects the native output/cache directory; its default
+  is .local/native/ghostty-build. Zig may write its incremental cache beside
+  GHOSTTY_SOURCE, so use a writable extracted source directory.
+
+  The core flags are -Demit-lib-vt -Doptimize=ReleaseFast -Dsimd=false and
+  -Dtarget=aarch64-linux-android.30. A link-only archive copy localizes the
+  freestanding calloc/free stubs before linking the C JNI implementation.
+  The library hides non-JNI symbols and uses 16 KiB maximum page alignment.
+
+Release cutover
+  Rebuild the native library from this source; do not rename or string-patch an
+  old binary. Check its exported JNI symbols and the APK contents before release.
+  Remove the obsolete pre-migration library after validating its replacement.
+  Existing private Git history and old release/source archives are not changed
+  by this source migration and require a separate publication decision.

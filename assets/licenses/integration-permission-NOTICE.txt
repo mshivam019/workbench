@@ -1,0 +1,11 @@
+Selected integration permission
+
+Author: Safzan Pirani.
+
+Workbench adapts selected terminal JNI/view integration and diff parsing authored by Safzan Pirani. The repository owner explicitly confirmed that Safzan authorized public redistribution of the copied code under the Apache License, Version 2.0, without the original project branding. This notice records that user attestation; it is not an independently executed permission agreement.
+
+This public Apache-2.0 grant supersedes the earlier private-only description for the selected copied components. It does not license an entire upstream repository, unrelated assets, or another author's work. Original authors retain their copyrights. Workbench contributors modified package/binding names, native library naming, and application integration. See the packaged licenses/workbench/LICENSE and licenses/workbench/NOTICE for the license and attribution, or LICENSE and NOTICE in the repository.
+
+The bundled libworkbenchghostty.so contains Ghostty's terminal core, Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors, under MIT. Its license is separate: see ghostty-MIT.txt and https://github.com/ghostty-org/ghostty/blob/6ba144158577d033ccb6ed4b574e4013957c9161/LICENSE.
+
+The adapted JNI source is in native-src/ghostty_jni.c. Pinned native source/build provenance is in native-src/ghostty-PROVENANCE.txt. APK distribution must retain the relevant notices and satisfy the separate GPL/LGPL/EPL obligations of other bundled components; the Apache-2.0 grant does not replace them. See PUBLIC-RELEASE.md in the repository.

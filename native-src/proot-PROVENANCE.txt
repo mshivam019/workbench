@@ -1,0 +1,175 @@
+Workbench PRoot and Android loader rebuild
+
+Scope and status
+----------------
+This recipe creates traceable arm64 PRoot and loader binaries from retained
+source inputs. The v1.1.1 replacement uses NDK r28c and deterministic source
+path mappings. Both the production build and a separately modified-talloc
+build launched /system/bin/sh through PROOT_LOADER on physical Android,
+printed the smoke marker and returned uid=2000(shell) with exit 0.
+This is a runtime/relink check, not a byte-reproducibility claim.
+The MIT Rust pr-cli executable is outside this rebuild; its existing source and
+traceability materials remain applicable.
+
+Authoritative source inputs
+---------------------------
+The default material directory is .local/release/third-party-sources under the
+Workbench checkout. WORKBENCH_NATIVE_SOURCES can select another directory
+containing the same archives. No source checkout is used as an implicit input.
+
+1. pr-d50675bf59d81ca6429dc93077bc82f9313c6521-native-source.tar.gz
+   SHA256 128ef20812a50269bb097ef3c8df309aa8ce9c4147ab8d920fe9922bc2852b98
+   Source: https://github.com/oonid/pr/tree/d50675bf59d81ca6429dc93077bc82f9313c6521
+   Archive root: pr-d50675bf59d81ca6429dc93077bc82f9313c6521/
+   Includes maintained src/proot sources, loader sources, TLS-alignment source,
+   PRoot COPYING, the talloc compatibility header and scripts/build.sh.
+   The archive deliberately omits src/pr-cli/.cargo/config.toml and
+   src/proot-integration-test/.cargo/config.toml, which contained builder-local
+   absolute toolchain paths. Those files are not needed or recreated here.
+
+2. samba-talloc-pinned-source.tar.gz
+   SHA256 325af1721d51b0b0d3e9555869454c223157ab8c796630032ba22e5a517ca02f
+   Source: https://github.com/samba-team/samba/tree/2f8dfde1210395175e726455bdb63a7b97245a72/lib/talloc
+   Archive root: samba-talloc-2f8dfde1210395175e726455bdb63a7b97245a72/
+   Contains lib/talloc/talloc.c, talloc.h and LICENSE. The recipe copies all
+   three into the extracted PR tree's vendor/samba/lib/talloc directory.
+   PR's src/proot/lib/talloc/replace.h is used unchanged.
+
+3. assets/licenses/GPL-3.0.txt from the Workbench source distribution
+   SHA256 3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986
+   Source: https://www.gnu.org/licenses/gpl-3.0.txt
+
+The recipe checks these SHA256 values before creating a build workspace.
+It does not modify retained archives or any upstream PR checkout.
+The extracted upstream build script receives only compiler path-mapping
+flags. The original and effective script hashes and patch are recorded.
+The pinned sources already contain the 16 KiB flags and TLS handling.
+
+Toolchain and command
+---------------------
+Use Linux x86_64 with Android NDK 28.2.13676358 (r28c). The recipe rejects a
+source.properties revision mismatch. Required tools are the NDK's
+API28 aarch64-linux-android28-clang, LLVM linker/archive/strip/objcopy/objdump
+tools, plus the usual host Bash, GNU make/binutils, Python 3, tar, file, curl
+and coreutils/text tools used by the upstream script. curl is checked upstream
+but never invoked: a validated existing --ndk-path prevents its download path.
+No Rust, Cargo, Zig, Samba waf or additional source download is involved.
+
+From the Workbench root:
+
+  ANDROID_NDK_HOME="$HOME/Android/Sdk/ndk/28.2.13676358" \
+    bash native-src/build-proot.sh
+
+For another machine, set ANDROID_NDK_HOME to its installed NDK r28c directory.
+The default is ${ANDROID_HOME:-$HOME/Android/Sdk}/ndk/28.2.13676358.
+The wrapper invokes the extracted upstream script as:
+
+  bash scripts/build.sh --arch=arm64 --ndk-path=<installed-NDK> --verbose
+
+Each invocation extracts fresh inputs into .local/native/proot/run.XXXXXXXX/.
+It retains that source tree, compiled objects, static libtalloc.a and build.log;
+it does not remove an existing checkout or a previous build. A clean build
+environment discards inherited compiler/Make/NDK overrides. LC_ALL=C, TZ=UTC,
+SOURCE_DATE_EPOCH=0 and ZERO_AR_DATE=1 are fixed. MAKEFLAGS=V=1 overrides the
+upstream Makefile's quiet default so build.log includes expanded commands.
+These controls pin the recipe, not a demonstrated byte-reproducibility claim.
+
+WORKBENCH_NATIVE_WORK selects an isolated output root. WORKBENCH_TALLOC_SOURCE
+selects a recipient-modified directory containing talloc.c, talloc.h and
+LICENSE; default archive checks remain enabled and the replacement file
+hashes are recorded. This supports relinking without editing pinned checksums.
+The recipe adds -ffile-prefix-map and -fdebug-prefix-map for the checkout,
+build workspace, source and NDK directories. Outputs containing builder
+home-directory prefixes are rejected.
+
+Flags and Android behavior
+--------------------------
+The API28 target is preserved from PR's upstream script; the NDK is explicitly
+updated to the installed r28c rather than using its default r27c download.
+
+Talloc: --sysroot=<PR-build/sysroot/arm64>, PR talloc-stub and Samba talloc
+include directories, -DNO_CONFIG_H=1 -D__STDC_WANT_LIB_EXT1__=1 -O2 -Wall.
+llvm-ar rcs and llvm-ranlib create the statically linked libtalloc.a.
+
+PRoot: -D_FILE_OFFSET_BITS=64 -D_GNU_SOURCE, source/sysroot includes,
+-Wall -Wextra -O2; link with the private sysroot library directory, -ltalloc
+-static -Wl,-z,noexecstack,-z,max-page-size=16384.
+
+Loader: upstream architecture-derived flags, -fPIC -ffreestanding;
+-static -nostdlib and upstream linker options --rosegment, -z,noexecstack,
+-z,max-page-size=16384, with the ARM64 loader text address 0x2000000000.
+Upstream suppresses its build ID when the host linker supports that option.
+The PRoot Makefile retains its embedded loader and ARM32 compatibility rules;
+this recipe does not remove extensions or disable runtime features.
+
+Upstream tls-align.c requests a 64-byte-aligned TLS variable, and the upstream
+fix_tls_alignment step raises the final PRoot PT_TLS p_align to 64 if needed
+for Android Bionic. The wrapper then requires ELF64 AArch64 outputs, no
+PT_INTERP or DT_NEEDED dependencies, 16 KiB-compatible PT_LOAD alignment and
+address/offset congruence in both executables, and at least 64-byte alignment
+for any PRoot TLS segment that is present. Invalid output is rejected.
+
+PRoot's existing PROOT_LOADER override remains unchanged. Workbench sets it
+to nativeFile("libproot-loader.so"); the new standalone loader is built from
+the very same retained source used by this new PRoot build. After parent-side
+validation/staging, the APK still uses libproot.so and libproot-loader.so.
+No environment, pr-cli, application API or phone-user-data migration is needed.
+Structural ELF checks alone do not prove device/runtime compatibility.
+
+Outputs and retained evidence
+-----------------------------
+Successful output is copied only to these Workbench-owned build paths:
+
+  .local/native/proot/out/proot.so
+  .local/native/proot/out/loader.so
+  .local/native/proot/out/manifest.json
+  .local/native/proot/out/licenses/
+
+The successful run also retains its own out/ directory. manifest.json records
+archive hashes, recipe/provenance/upstream-script hashes, compiler version,
+NDK revision and tool hashes, host tool versions, target/flags/environment,
+source workspace, build-log path/hash, static talloc archive hash, output
+hashes/sizes and inspected ELF load/TLS segments. Keep the matching run/log
+with any release source/build evidence. Its absolute paths describe that
+particular build machine, not a required recipient directory layout.
+
+v1.1.1 recorded build and relink verification
+--------------------------------------------
+The production output hashes are:
+  proot.so  0828dec9177ba0b83a8427bbf14bc4e2620116ba47f29af45cdb5c14895cd7c2
+  loader.so 4ca358cb65a0b9b3c00b76f01ea6b8595de94ddcf60f3ff2c95d242b8616e45f
+The build recipe SHA256 is:
+  dd30a7a72b742c357dde4fe5ddcba0406624a210c9db1fe333a85486ee4ff364
+The release bundle contains normalized successful build records and their
+original hashes. Its provenance hash identifies the build-time document,
+not this later explanatory update.
+
+A separate recipient-modified talloc source added a uniquely named function.
+The function and its marker were found in the compiled object, static archive
+and final PRoot ELF. That relinked executable and loader also launched an
+Android shell successfully. The production build uses unmodified talloc;
+the test function is not shipped. Full source and the override-based build
+route are supplied so recipients can make their own library changes.
+
+The recipe never writes native/arm64-v8a, invokes Gradle, installs an APK or
+accesses a device. The parent must build once, validate the new executables
+(including the app's PROOT_LOADER guest-launch path), and only then stage
+proot.so as native/arm64-v8a/libproot.so and loader.so as
+native/arm64-v8a/libproot-loader.so before the APK build. Do not stage output
+from a failed invocation or infer success from an older out/ directory.
+
+Licenses
+--------
+PRoot is GPL-2.0-or-later. The pinned talloc source is LGPL-3.0-or-later,
+not merely covered by Samba's broad project-level GPL description. Choosing
+GPLv3-or-later for PRoot permits this static combined work to be distributed
+under GPL-3.0-or-later, while preserving talloc's LGPLv3-or-later notices and
+source/relink rights. This does not relicense unrelated Workbench code.
+
+All extracted source/header copyright and license notices remain intact.
+The output licenses directory includes PRoot COPYING, talloc LICENSE and
+GPLv3. Continue shipping Workbench's existing PRoot/talloc notices and the
+complete corresponding source, including these source archives, this recipe
+and any later modifications. Retaining the extracted build tree and static
+archive also preserves replacement/relink material. Apache-2.0 licensing of
+the Workbench-authored wrapper does not replace upstream GPL/LGPL terms.

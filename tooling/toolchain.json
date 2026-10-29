@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "nodeMinimumMajor": 20,
+  "pnpm": "12.15.0",
+  "typescript": "6.0.3",
+  "typescriptLanguageServer": "5.0.1",
+  "bunMinimum": "1.4.4",
+  "bunCanary": {
+    "commit": "da867c60bf0bcbf9d6d36994f8ca0efa42075115",
+    "revision": "1.4.4-canary.1+da867c60b",
+    "releaseLabelCommit": "dbd320ccfa909053f95be9e1643d80d73286751f",
+    "provenanceNote": "The moving release name labels dbd320cc, but release.body identifies da867c60bf0bcbf9d6d36994f8ca0efa42075115. Both checksum-pinned platform binaries embed 1.4.4-canary.1+da867c60b; pin the artifacts, not the release label.",
+    "releaseMetadata": "https://api.github.com/repos/oven-sh/bun/releases/tags/canary",
+    "prerelease": true,
+    "assets": {
+      "linux-x64": {
+        "id": 687871085,
+        "name": "bun-linux-x64-baseline.zip",
+        "sha256": "9a137af0b1c368906e14f30fd02bdcdee3779421352ba53020fcfa5a3196feb7",
+        "size": 67978671
+      },
+      "linux-arm64": {
+        "id": 687869647,
+        "name": "bun-linux-aarch64.zip",
+        "sha256": "a6e36924c8c6dc63459660e27a48cdd7189a7e888e590272d029de98d169d1e6",
+        "size": 67919170
+      }
+    }
+  },
+  "lintAvailability": {
+    "reason": "Bun 1.4.4 release builds disable native lint at compile time; --no-script cannot enable it.",
+    "gate": "src/runtime/cli/lint_command.rs: IS_ENABLED = bun_core::Environment::IS_CANARY",
+    "dispatch": "src/runtime/cli/mod.rs: !is_enabled || is_of_the_project selects AutoCommand",
+    "source": "https://github.com/oven-sh/bun/commit/0a340f09be3ae10aa0bca26e3544bc7db834daee",
+    "stableSource": "https://github.com/oven-sh/bun/blob/38afee6c84fcf48c0edb2466aa4b27d287a59c30/src/runtime/cli/lint_command.rs",
+    "buildConfig": "https://github.com/oven-sh/bun/blob/38afee6c84fcf48c0edb2466aa4b27d287a59c30/scripts/build/config.ts",
+    "generatedBuildFlag": "https://github.com/oven-sh/bun/blob/38afee6c84fcf48c0edb2466aa4b27d287a59c30/scripts/build/buildOptionsRs.ts",
+    "buildFlagContract": "Config.canary is compiled into build_options.rs IS_CANARY; --canary=off is a source-build choice, not a flag that enables lint in an installed stable binary."
+  }
+}

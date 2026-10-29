@@ -1,0 +1,68 @@
+{
+  "languages": [
+    {
+      "name": "source.js.regexp",
+      "scopeName": "source.js.regexp",
+      "grammar": "textmate/javascript/Regular Expressions (JavaScript).tmLanguage"
+    },
+    {
+      "name": "source.regexp.python",
+      "scopeName": "source.regexp.python",
+      "grammar": "textmate/python/MagicRegExp.tmLanguage.json"
+    },
+    {
+      "name": "source.js",
+      "scopeName": "source.js",
+      "grammar": "textmate/javascript/JavaScript.tmLanguage.json",
+      "languageConfiguration": "textmate/javascript/language-configuration.json"
+    },
+    {
+      "name": "source.js.jsx",
+      "scopeName": "source.js.jsx",
+      "grammar": "textmate/javascript/JavaScriptReact.tmLanguage.json",
+      "languageConfiguration": "textmate/javascript/language-configuration.json"
+    },
+    {
+      "name": "source.json",
+      "scopeName": "source.json",
+      "grammar": "textmate/json/JSON.tmLanguage.json",
+      "languageConfiguration": "textmate/json/language-configuration.json"
+    },
+    {
+      "name": "source.json.comments",
+      "scopeName": "source.json.comments",
+      "grammar": "textmate/json/JSONC.tmLanguage.json",
+      "languageConfiguration": "textmate/json/language-configuration.json"
+    },
+    {
+      "name": "source.python",
+      "scopeName": "source.python",
+      "grammar": "textmate/python/MagicPython.tmLanguage.json",
+      "languageConfiguration": "textmate/python/language-configuration.json"
+    },
+    {
+      "name": "source.shell",
+      "scopeName": "source.shell",
+      "grammar": "textmate/shellscript/shell-unix-bash.tmLanguage.json",
+      "languageConfiguration": "textmate/shellscript/language-configuration.json"
+    },
+    {
+      "name": "source.ts",
+      "scopeName": "source.ts",
+      "grammar": "textmate/typescript-basics/TypeScript.tmLanguage.json",
+      "languageConfiguration": "textmate/typescript-basics/language-configuration.json"
+    },
+    {
+      "name": "source.tsx",
+      "scopeName": "source.tsx",
+      "grammar": "textmate/typescript-basics/TypeScriptReact.tmLanguage.json",
+      "languageConfiguration": "textmate/typescript-basics/language-configuration.json"
+    },
+    {
+      "name": "text.html.markdown",
+      "scopeName": "text.html.markdown",
+      "grammar": "textmate/markdown-basics/markdown.tmLanguage.json",
+      "languageConfiguration": "textmate/markdown-basics/language-configuration.json"
+    }
+  ]
+}

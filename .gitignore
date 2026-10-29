@@ -1,0 +1,14 @@
+/build/
+/.local/
+*.jks
+*.keystore
+.env
+.env.*
+local.properties
+/.gradle/
+/.kotlin/
+node_modules/
+__pycache__/
+*.py[cod]
+*.p12
+*.pfx

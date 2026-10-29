@@ -1,0 +1,15 @@
+talloc, statically linked into the bundled PRoot executable
+
+The native build recipe uses lib/talloc/talloc.c and talloc.h from samba-team/samba revision 2f8dfde1210395175e726455bdb63a7b97245a72, with the standalone replace.h supplied by oonid/pr revision d50675bf59d81ca6429dc93077bc82f9313c6521.
+
+Original talloc.c notice:
+Copyright (C) Andrew Tridgell 2004
+Copyright (C) Stefan Metzmacher 2006
+
+Original talloc.h notice:
+Copyright (C) Andrew Tridgell 2004-2005
+Copyright (C) Stefan Metzmacher 2006
+
+These talloc files are licensed under GNU LGPL version 3 or, at your option, any later version. This does not imply that all of Samba is released under LGPL. The software is supplied without warranty. See talloc-LGPL-3.0.txt and GPL-3.0.txt.
+
+The PRoot fork is GPL-2.0-or-later; the static combination must also respect talloc's LGPL-3.0-or-later terms and compatible GPL-or-later terms. A binary distribution must provide the applicable corresponding source and application/build material needed to modify talloc and relink the executable under an appropriate source-distribution option. The existing private release materials include the talloc and PRoot sources and recipes, with provenance limitations disclosed in their manifest. Public releases need matching materials for their actual binaries; see PUBLIC-RELEASE.md in the Workbench repository.

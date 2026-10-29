@@ -1,0 +1,106 @@
+{
+  "name": "workbench-dark",
+  "colors": {
+    "editor.foreground": "#E6EAF2",
+    "editor.background": "#05070C",
+    "editorLineNumber.foreground": "#8C9BB0",
+    "editorCursor.foreground": "#7AB4FF",
+    "editor.selectionBackground": "#334F7D88",
+    "editor.lineHighlightBackground": "#112033",
+    "editorIndentGuide.background": "#263346"
+  },
+  "tokenColors": [
+    {
+      "scope": [
+        "comment",
+        "punctuation.definition.comment"
+      ],
+      "settings": {
+        "foreground": "#8C9BB0",
+        "fontStyle": "italic"
+      }
+    },
+    {
+      "scope": [
+        "keyword",
+        "storage",
+        "punctuation.definition.heading",
+        "punctuation.definition.list",
+        "punctuation.definition.blockquote"
+      ],
+      "settings": {
+        "foreground": "#7AB4FF"
+      }
+    },
+    {
+      "scope": [
+        "string",
+        "markup.raw",
+        "markup.inline.raw"
+      ],
+      "settings": {
+        "foreground": "#A8D5A2"
+      }
+    },
+    {
+      "scope": [
+        "constant.numeric",
+        "constant.language",
+        "constant.character"
+      ],
+      "settings": {
+        "foreground": "#D9B4FF"
+      }
+    },
+    {
+      "scope": [
+        "entity.name.type",
+        "support.type",
+        "support.class",
+        "entity.name.function",
+        "support.function"
+      ],
+      "settings": {
+        "foreground": "#8FD5E8"
+      }
+    },
+    {
+      "scope": [
+        "markup.heading",
+        "entity.name.section"
+      ],
+      "settings": {
+        "foreground": "#A9CFFF",
+        "fontStyle": "bold"
+      }
+    },
+    {
+      "scope": "markup.bold",
+      "settings": {
+        "fontStyle": "bold"
+      }
+    },
+    {
+      "scope": "markup.italic",
+      "settings": {
+        "fontStyle": "italic"
+      }
+    },
+    {
+      "scope": [
+        "markup.underline.link",
+        "string.other.link",
+        "markup.quote"
+      ],
+      "settings": {
+        "foreground": "#8ABFFF"
+      }
+    },
+    {
+      "scope": "markup.strikethrough",
+      "settings": {
+        "fontStyle": "strikethrough"
+      }
+    }
+  ]
+}

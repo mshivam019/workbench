@@ -1,0 +1,34 @@
+// Rebuild Workbench with a recipient-modified Sora 0.23.6 checkout.
+// Invoke Gradle with -I /path/to/relink-sora.init.gradle and
+// -Dworkbench.sora.source=/path/to/sora-editor.
+// Keep the Android plugin aligned across the app and included library build.
+beforeSettings { settings ->
+    settings.pluginManagement.resolutionStrategy.eachPlugin {
+        if (requested.id.id in ['com.android.application', 'com.android.library']) {
+            useVersion('8.13.0')
+        }
+    }
+}
+gradle.beforeProject { project ->
+    project.pluginManager.withPlugin('com.android.library') {
+        project.extensions.getByName('androidComponents').finalizeDsl { android ->
+            android.compileSdk = 36
+            android.buildToolsVersion = '36.0.0'
+        }
+    }
+}
+settingsEvaluated { settings ->
+    def source = System.getProperty('workbench.sora.source')
+    if (!source) {
+        throw new GradleException('Set -Dworkbench.sora.source to the modified Sora source directory')
+    }
+    if (settings.gradle.parent == null) {
+        settings.includeBuild(source) {
+            dependencySubstitution {
+                substitute module('io.github.Rosemoe.sora-editor:editor') using project(':editor')
+                substitute module('io.github.Rosemoe.sora-editor:language-textmate') using project(':language-textmate')
+                substitute module('io.github.Rosemoe.sora-editor:editor-lsp') using project(':editor-lsp')
+            }
+        }
+    }
+}

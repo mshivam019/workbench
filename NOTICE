@@ -1,0 +1,38 @@
+Workbench
+Copyright 2026 Workbench contributors
+
+Original Workbench code and documentation are licensed under the Apache
+License, Version 2.0. See LICENSE. This statement does not relicense third-party
+code, libraries, binaries, fonts, grammars, or their accompanying notices.
+
+Selected terminal JNI/view integration and diff parsing were authored by
+Safzan Pirani and adapted for Workbench. The maintainer confirms, based on
+the repository owner's explicit attestation, that Safzan authorized public
+redistribution of the copied components under Apache-2.0 without the original
+project branding. The permission covers these selected components, not an
+unrelated upstream repository or its other assets. Original authors retain
+their copyrights. See assets/licenses/integration-permission-NOTICE.txt.
+
+Third-party components retain their own licenses and notices:
+- Ghostty: MIT; Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors.
+- pr CLI and Android PTY source: MIT; pr contributors.
+- PRoot: GPL-2.0-or-later. Its static combination with talloc must also meet
+  talloc's LGPL-3.0-or-later terms and compatible GPL-or-later terms.
+- BusyBox: GPL-2.0-only.
+- talloc: LGPL-3.0-or-later; Andrew Tridgell and Stefan Metzmacher.
+- Sora editor: LGPL-2.1-or-later; Copyright (C) 2020-2024 Rosemoe.
+- Eclipse TM4E, JDT annotations and LSP4J: their EPL and per-file notices,
+  including any upstream dual-license options.
+- Markwon: Apache-2.0; CommonMark: BSD-2-Clause.
+- Joni and JCodings: MIT; Gson and SnakeYAML Engine: Apache-2.0.
+- TextMate grammars: MIT and TextMate Bundle License, as identified in
+  assets/licenses/textmate-grammars.txt.
+- JetBrains Mono: SIL Open Font License 1.1; Symbols Nerd Font Mono: MIT,
+  as identified in assets/fonts/.
+- AndroidX, Kotlin and other resolved dependencies retain their upstream
+  licenses and notices; this is not an exhaustive dependency inventory.
+
+Keep the full texts and copyright notices in assets/licenses/, assets/fonts/,
+and upstream source distributions. See PUBLIC-RELEASE.md for the source,
+relinking, provenance, and historical-artifact checks required before a public
+APK release. This notice does not certify compliance of an existing binary.

@@ -1,0 +1,60 @@
+# Changelog
+
+## 1.1.1 — 2026-10-30
+
+- Fix the recipient-side Sora rebuild recipe by aligning Android plugin and SDK versions across the app and included library projects. A changed editor string was verified in the rebuilt APK.
+- Support a recipient-modified talloc source directory without bypassing pinned default-input checks. Verify the modified function in the relinked PRoot executable, then run that executable with its loader on physical Android.
+- Rebuild production PRoot with deterministic compiler path mappings so it does not embed the builder's home directory. Normalize newly assembled source archive ownership.
+- Supply refreshed corresponding-source materials, relink evidence and source-distribution guidance while retaining third-party notices and recipient rights.
+
+## 1.1.0 — 2026-10-30
+
+- Add Home cloning from the phone's GitHub account, including private, collaborator and organization repositories, with paginated discovery and exclusive destination creation.
+- Replace typed model IDs with CLI-first selection and each tool's native model catalog. Keep omp, OpenCode, Codex, Claude Code and Google conversations separate.
+- Stream chat events during execution, preserve partial responses and render native Markdown without duplicating final snapshots.
+- Add Native chat / Terminal switching inside Chat, sharing the existing libghostty terminal controls and guarding concurrent conversation writers.
+- Supply the selected occ token through supported process-local credential interfaces and distinguish configured credentials from verified live access.
+- Wait for OpenCode's private server plugin readiness before account and chat commands without resetting plugins or accounts.
+- Add consented installation and browser sign-in for Google's official Antigravity CLI, with native model discovery and chat streaming.
+- Keep terminal sessions active until their PTY child exits and is reaped, and expose completion callbacks for Native chat handoff and Home's session manager.
+- Remove terminal status-string work from each redraw and keep blocking PTY writes off the lifecycle lock used by the UI and reader.
+- Compact the chat composer into one rounded container with inline attachment and Send controls, a growing message field, and a separate compact model row. Remove the nested input outline and move reasoning settings into the model picker.
+- Keep opening and dismissing the model picker read-only; refresh catalogs only when needed or explicitly requested.
+- Add New chat, Resume and local `/resume` session selection for the current CLI and workspace.
+- Add persistent native CLI workers, reviewable attachments, Home session controls and app-private job journals that record interruptions without replaying commands.
+- Add Git branch/checkout/pull shortcuts, ripgrep tooling status, portrait locking and bundled terminal symbol fallback.
+- Rebuild the Ghostty binding, PRoot/loader and BusyBox from recorded sources and add Apache-2.0 licensing for Workbench-owned code while retaining third-party licenses.
+
+Verification: the Python suite passed 93 tests. Direct phone checks covered the updated composer, existing Markdown conversation and cached model picker opening/dismissal without new jobs. The device owner also reported testing and accepting all remaining functional checklist items. That owner-reported acceptance is separate from automated coverage. Modified-Sora relinking has not been exercised.
+
+## 1.0.0 — 2026-10-29
+
+- Publish the first stable ARM64 APK as a non-debuggable release build. Rotate the development signing certificate to the owner's release certificate through an Android signing lineage.
+- Replace the Java widget workspace screens with Kotlin, Jetpack Compose and Material 3 Expressive.
+- Start at Home instead of reopening the last repository. Show recent projects, explicit continuation, create/open actions and fuzzy project search. Cold-launch verification confirmed that Home starts no runtime command.
+- Use a floating, rounded, icon-only navigation dock. Accessibility labels remain available; the dock hides while the keyboard is visible.
+- Keep the model picker separate from the chat composer and remove the redundant connection-status footer.
+- Embed the selected libghostty renderer and input components authored by Safzan Pirani. The direct app-owned PTY passed interactive stdin/stdout, working-directory, reattachment and keyboard-resize checks on the connected phone.
+- Correct Python string transport for repository paths and SSH public keys. Parse OpenSSH configuration field names without assuming lowercase output.
+- Add private JSON-lines lifecycle diagnostics at `files/logs/workbench.jsonl`, with one rotated backup and a 512 KiB limit per file. Do not record commands, prompts, terminal contents or credentials.
+- Replace the Termux command bridge and loopback SSH with a private Debian runtime, foreground command service and direct JNI PTY. Remove the old bridge permission, package query, callback receiver and SSH bootstrap.
+- Add in-app runtime provisioning with download consent, visible progress, separate project preferences and recovery for interrupted Debian package configuration. Existing Termux data is preserved.
+- Bind Workbench's own sandbox and Android path alias for PRoot's absolute emulated-hard-link targets. Corrected provisioning completed with exit 0; a phone check verified hard-link contents and timestamps under Workbench's Android UID 10620.
+- End direct terminal sessions through PRoot's `SIGQUIT` handler. PRoot ignores HUP and TERM; the corrected path reaps child processes and releases the foreground service.
+- Open a direct `/root` terminal from Home without creating or selecting a repository.
+- Add a cross-icon action to clear Run's command field and persist the empty draft.
+- Remove the healthy Runtime card from Home; retain failure details.
+- Replace the Android Tailscale shortcut with explicit Debian userspace-daemon installation, Start/Stop controls, browser authorization from a private terminal and direct socket status. Keep a separate persistent node identity, loopback-only SOCKS5/HTTP proxy and two private 512 KiB daemon logs. Use a short socket path that works across PRoot processes.
+- Add native runtime file browsing, Home's folder picker, exclusive folder/file creation and direct native editing without requiring a project.
+- Add project Files → New file, preference-backed editor drafts, revision-safe save acknowledgments and descriptor-anchored UTF-8 reads and saves.
+- Replace CodeView with Sora 0.23.6 and TextMate syntax highlighting. Add Markwon 4.6.2 Markdown Edit/Preview for the current unsaved draft, without remote image loading. Preserve fullscreen document editing, drafts, selection and editor history across preview toggles. User acceptance covered the editor and Markdown preview.
+- Connect native JS/TS editing to the shared phone-local language server over stdio for incremental draft synchronization, diagnostics, completion and cross-file definitions. Close the editor-owned process group when the document session ends.
+- Show one continuously scrolling unified Git diff with red removed lines, green added lines, old/new line numbers and wrapped long lines. Preserve rename context and unstage unborn-repository additions without losing newer working content.
+- Remove duplicate Back arrows from Git diff and project-file rows. Root file-browser and folder-picker Back now ascend one directory and exit from filesystem root; explicit Close/Cancel still exits directly. Make action sheets keyboard-scrollable and their rows transparent against the shared sheet surface. Keep the navigation dock unchanged.
+- Add terminal keyboard toggling, four arrow controls and separate command terminals for authentication and SSH.
+- Add optional tool installation and direct selected-tool checks without catalog-wide CLI probes. Preview Git author settings from the phone's GitHub profile before explicit user confirmation.
+- Add guided outgoing SSH and an explicitly started, key-only loopback server with per-install keys, host-key-pinned readiness and foreground-owner shutdown. Keep network exposure and Debian password login separately opt-in.
+- Isolate selected-Claude chat authentication from inherited API keys and endpoint overrides without replacing account credentials.
+- Share TypeScript 6.0.3 and typescript-language-server 5.0.1 through one pinned toolchain. PC and phone LSP checks and all eleven Bun scenarios passed; the approved Bun canary remains isolated from agent runtimes.
+
+Visual evidence is stored beside the checkout: `workbench-home.png`, `workbench-icon-dock.png` and `workbench-keyboard-layout.png`. Runtime debugging uses SSH, shell state and logs rather than screenshots.

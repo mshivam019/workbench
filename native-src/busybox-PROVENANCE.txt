@@ -1,0 +1,161 @@
+Workbench BusyBox static rebuild provenance
+==========================================
+
+Scope and historical evidence
+-----------------------------
+The historical native/arm64-v8a/libbusybox.so was identified byte-for-byte as
+bin/busybox.static from Alpine busybox-static-1.37.0-r14.aarch64.apk:
+  APK SHA256: 6fd7ea97062beb51fa785ba858f823e1dfe4daf6bfa91ff4d5359b1061988c69
+  ELF SHA256: e383c8bc25a1137b8ee88718cc6df1f1e84c54521d6045fc837385995dcdf031
+Its .PKGINFO identifies aports commit 284d827a2793963e6dcf88324bd1eb81adff579c
+and builddate 1763903404. The retained Alpine APKBUILD, full applet config and
+patches establish the BusyBox recipe. The musl/utmps/skalibs versions below
+are identified by that pinned recipe tree, NOT recovered original build logs.
+No claim is made that these dependency versions independently prove every
+historical binary input, or that the new cross-build reproduces Alpine bytes.
+
+The separate build-busybox.sh establishes NEW traceability: it builds musl,
+compiler support, skalibs, utmps and BusyBox from recorded retained inputs.
+It never replaces the app's packaged binary. The parent/release integrator
+must validate the new executable before staging it into native/arm64-v8a/.
+
+Required retained source inputs
+-------------------------------
+Default directory: .local/release/third-party-sources, overridable with
+WORKBENCH_NATIVE_SOURCES. The script verifies these exact SHA256 values:
+
+3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4  busybox-1.37.0.tar.bz2
+23db0dfb08dd975234bf7685ba0d51e16c3b47863bab065ee566bb2bb92ba725  alpine-busybox-pinned-source.tar.gz
+04e6846ad5ed199e285295af6a10e2281afe2d0dc233bdd026354eb08de1dde6  alpine-static-dependency-recipes.tar.gz
+a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4  musl-1.2.5.tar.gz
+a14aa558c9b09b062fa16acec623b2c8f93d69f5cba4d07f6d0c58913066c427  skalibs-2.14.3.0.tar.gz
+318ac799ed17c3fbf4281085b4b071facbd35c29852a5c643c24fa2869fc0545  utmps-0.1.2.3.tar.gz
+
+Upstream locations:
+  https://busybox.net/downloads/busybox-1.37.0.tar.bz2
+  https://gitlab.alpinelinux.org/alpine/aports/-/tree/284d827a2793963e6dcf88324bd1eb81adff579c/main/busybox
+  https://gitlab.alpinelinux.org/alpine/aports/-/tree/284d827a2793963e6dcf88324bd1eb81adff579c/main/musl
+  https://gitlab.alpinelinux.org/alpine/aports/-/tree/284d827a2793963e6dcf88324bd1eb81adff579c/main/skalibs
+  https://gitlab.alpinelinux.org/alpine/aports/-/tree/284d827a2793963e6dcf88324bd1eb81adff579c/main/utmps
+  https://musl.libc.org/releases/musl-1.2.5.tar.gz
+  https://skarnet.org/software/skalibs/skalibs-2.14.3.0.tar.gz
+  https://skarnet.org/software/utmps/utmps-0.1.2.3.tar.gz
+
+Toolchain and host prerequisites
+--------------------------------
+Use the retained Zig 0.17.0 Linux x86_64 distribution. Its archive, retained
+outside the repository in the workspace, is:
+  zig-x86_64-linux-0.17.0.tar.xz
+  SHA256 1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026
+Zig's compiler_rt.zig and included library source build the compiler-support
+archive; its bundled AArch64/Linux UAPI headers supply kernel interfaces.
+The rebuilt musl headers/libc/CRT are used instead of Zig's bundled musl.
+There is no dependency on an unrecorded host libc or /usr/include in the
+cross-linked executable. The generated compiler driver uses -nostdinc and
+-nostdlib and supplies the complete static CRT/libc/compiler-runtime link.
+-mcpu=generic -mno-outline-atomics keeps the C code on baseline ARMv8-A.
+The ELF link uses 16-KiB maximum page alignment, and is static/non-PIE, as in
+Alpine's static configuration; the output's .so extension is Android packaging
+convention, not a claim that it is a shared library.
+
+Host prerequisites: Bash, GNU make, a native C compiler for BusyBox's build
+helpers, Python >=3.11, patch, tar, bzip2, gzip, GNU coreutils and tee. NDK
+28.2.13676358 LLVM strip/nm/objcopy/objdump are used as cross-binutils only;
+no Bionic, Android headers, Android CRT or NDK compiler-runtime archive is
+linked. ANDROID_NDK_HOME overrides the NDK location. No Docker, QEMU,
+network access, package installation or target executable execution occurs.
+
+Build command from repository root:
+
+  ZIG=/absolute/path/to/zig-x86_64-linux-0.17.0/zig \
+    ANDROID_NDK_HOME=/absolute/path/to/ndk/28.2.13676358 \
+    bash native-src/build-busybox.sh
+
+JOBS may set make's parallelism. The command is intentionally separate from
+Gradle/APK builds. All extraction, patching and compilation happens in a new
+.local/native/busybox/run.XXXXXXXX directory, never in an upstream checkout.
+Existing run directories are retained, not deleted. There are no device,
+installation, signing, Git, or existing-user-data operations.
+
+Recipe fidelity
+---------------
+* All BusyBox patches are applied in APKBUILD source order, including the
+  later security fixes whose 0001 names would sort ahead of earlier patches.
+* All pinned musl patches are applied, including CVE-2025-26519; VERSION is
+  set to 1.2.5 as in the Alpine prepare function. Only the static libc and its
+  headers/CRT are required, so musl utilities and dynamic loader are not built.
+* skalibs 2.14.3.0 retains the Alpine devurandom=yes and
+  posixspawnearlyreturn=no sysdeps, IPv6 and default PIC static-library code.
+* utmps 0.1.2.3 includes Alpine's stub utmp.h patch. The static library and
+  headers are built against rebuilt skalibs. No daemon or service is needed
+  to link busybox-static; daemon absence is not a BusyBox applet/config change.
+* BusyBox begins with the complete pinned busyboxconfig, not a defconfig.
+  The only config substitutions are APKBUILD's static-build substitutions:
+  disable CONFIG_PIE, enable every CONFIG_STATIC* symbol present, and enable
+  CONFIG_SSL_CLIENT. Consequently STATIC_LIBGCC and the internal TLS client
+  stay enabled. utmps and skalibs are explicitly linked, preventing musl's
+  stub utmp implementation from silently replacing Alpine's real utmps path.
+* Dynamic BusyBox, busybox-extras, bbsuid and the separate OpenSSL ssl_client
+  belong to other Alpine subpackages and are intentionally not built. The
+  static executable's own TLS client and all its configured applets remain.
+* After silentoldconfig/build, the script compares every config symbol with
+  the requested static config and refuses to stage output on option drift.
+  Both files remain available for inspection. Applet/target runtime equality
+  must still be checked by the release integrator, not assumed from config.
+
+Reproducibility and records
+--------------------------
+LC_ALL=C, TZ=UTC and SOURCE_DATE_EPOCH=1763903404 are fixed; host compiler
+include/link environment flags are cleared. Paths, host build-helper versions,
+and compiler differences can still change output. This is a deterministic
+input/recipe description, not a demonstrated bit-reproducibility result.
+
+Successful output:
+  .local/native/busybox/busybox.so
+  .local/native/busybox/build-manifest.json
+
+Each retained run contains the full extracted/patched inputs, generated
+compiler/archive drivers, musl and dependency libraries, source-inputs.sha256,
+toolchain-inputs.sha256 (Zig executable plus every lib-directory input),
+requested.config, build-static/.config, build.log, busybox.so and a JSON build
+manifest. When the adjacent Zig .tar.xz is available its checksum is retained
+as toolchain-archive.sha256. The manifest hashes the executable, config,
+recipes, build recipe, driver files, compiler runtime and NDK tools. Preserve
+these records and all corresponding source archives with the staged release.
+A failed run does not replace a previous successful isolated output; use only
+the output associated with the current successful build's manifest.
+
+License and distribution
+------------------------
+BusyBox is GPL-2.0-only; preserve its COPYING/LICENSE, per-file copyright,
+Alpine modifications and full corresponding sources/build instructions.
+Rebuilding does not remove its GPL obligations. musl is predominantly MIT
+with the notices/exceptions recorded in its COPYRIGHT. utmps and skalibs are
+ISC-licensed; preserve their COPYING and source copyright notices. Zig and
+compiler-rt/library code carry their own MIT/LLVM and per-file notices; retain
+the full toolchain distribution's LICENSE and library notices. Linux UAPI
+headers retain their GPL-2.0-with-Linux-syscall-note/per-file terms. Do not
+relicense these third-party inputs under Workbench's Apache-2.0 license.
+Existing GPL/LGPL and other third-party application notices remain applicable.
+
+Status
+------
+The v1.1.0 replacement was successfully built in
+.local/native/busybox/run.LI1TEV3R. Its generated build-manifest.json records:
+  busybox.so SHA256
+    cf3f33a5b3a174e45ce9a1794c7800dae8485146c2013ac0f47fea43ef3d6c3b
+  native-src/build-busybox.sh SHA256
+    37e09999ac40c561ad497f980fe2580c22abaafdce451bcfdd8b491d73883e25
+This establishes the new binary's recorded inputs, not the old Alpine
+binary's missing original dependency log or byte reproducibility. The script
+does not run target/device tests. The release integrator separately reported
+functional checks successful; no target test log is supplied by this recipe.
+
+The original run retains the recipe and this document as they existed at
+build time. Its busybox-PROVENANCE.txt hash therefore predates this status
+update. The v1.1.0 source bundle preserves that build-time document alongside
+the current one, plus path-normalized build records, configurations, generated
+drivers and original-record hashes. It includes Zig's retained lib/ source
+tree and upstream LICENSE for compiler-runtime/header source and notices.
+The compiler executable is not included; obtain the pinned toolchain archive
+above separately and verify its checksum.
