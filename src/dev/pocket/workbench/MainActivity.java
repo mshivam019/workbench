@@ -32,7 +32,6 @@ public final class MainActivity extends ComponentActivity {
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         prefs=getSharedPreferences(RuntimeService.PREFS,0);
-        migrateModelCatalog();
         try{
             new JobJournal(this).recover();
             String pending=prefs.getString("pending","");
@@ -40,6 +39,7 @@ public final class MainActivity extends ComponentActivity {
                 prefs.edit().putString("runtimeState",new AppRuntime(this).ready()?"ready":"interrupted").commit();
         }catch(Exception error){prefs.edit().putString("lastError","Could not recover the interrupted command metadata. Existing artifacts and history were preserved. "+error.getMessage()).commit();}
         AppLog.init(this);AppLog.event("activity_create");
+        CatalogLoader.prefetch(this);
         for(String key:prefs.getAll().keySet()){
             if(key.startsWith("chatTerminalView:")){
                 String p=key.substring("chatTerminalView:".length()),engine=prefs.getString(key,"");
@@ -289,39 +289,17 @@ public final class MainActivity extends ComponentActivity {
     private void helper(String kind,String script,String operation,JSONObject request){
         try{request.put("op",operation);execute(kind,"python3 /root/.local/share/workbench/"+script,HOME,request.toString());}catch(JSONException error){message(error.toString());}
     }
-    private static String catalogKey(String prefix,String engine,String project){return prefix+":"+engine+":"+project;}
-    private void migrateModelCatalog(){
-        try{
-            JSONObject old=new JSONObject(prefs.getString("providers","{}"));
-            String engine=old.optString("engine"),project=old.optString("project");
-            if(!engine.isEmpty()&&!project.isEmpty()){
-                String key=catalogKey("catalogAttempt",engine,project);
-                SharedPreferences.Editor edit=prefs.edit();
-                if(!prefs.contains(key))edit.putString(key,old.toString());
-                key=catalogKey("catalogCache",engine,project);
-                if(old.optBoolean("ok")&&old.optBoolean("available",true)&&!prefs.contains(key))edit.putString(key,old.toString());
-                edit.remove("providers").apply();
-            }
-        }catch(JSONException ignored){}
-    }
-    String cachedModelCatalog(String engine){return prefs.getString(catalogKey("catalogCache",engine,project()),"");}
-    String latestModelCatalog(String engine){return prefs.getString(catalogKey("catalogAttempt",engine,project()),"");}
+    String cachedModelCatalog(String engine){return prefs.getString(CatalogLoader.cacheKey(engine),"");}
+    String latestModelCatalog(String engine){return prefs.getString(CatalogLoader.attemptKey(engine),"");}
     boolean refreshEngineInventory(){
         try{return execute("engines","python3 /root/.local/share/workbench/providers.py",HOME,new JSONObject().put("op","engines").toString());}
         catch(JSONException error){message(error.toString());return false;}
     }
-    /** Loads the given CLIs' catalogs for this project in one job; the runtime reads them in parallel. */
-    boolean modelCatalogs(java.util.Collection<String> engines){
-        try{return execute("providers","python3 /root/.local/share/workbench/providers.py",HOME,new JSONObject().put("op","catalogs").put("engines",new JSONArray(engines)).put("project",project().isEmpty()?HOME:project()).toString());}
-        catch(JSONException error){message(error.toString());return false;}
-    }
-    private static String effortKey(String engine,String project,String model){return "effort:"+engine+":"+project+":"+model;}
+    /** Loads catalogs in the background, outside the command queue; results land in the global cache. */
+    void modelCatalogs(java.util.Collection<String> engines){CatalogLoader.load(this,engines);}
     /** Reasoning levels for the selected model; empty until loaded for CLIs that defer them. */
-    String modelEffort(String engine,String model){return prefs.getString(effortKey(engine,project(),model),"");}
-    boolean loadModelEffort(String engine,String model){
-        try{return execute("effort","python3 /root/.local/share/workbench/providers.py",HOME,new JSONObject().put("op","effort").put("engine",engine).put("model",model).put("project",project().isEmpty()?HOME:project()).toString());}
-        catch(JSONException error){message(error.toString());return false;}
-    }
+    String modelEffort(String engine,String model){return prefs.getString(CatalogLoader.effortKey(engine,model),"");}
+    void loadModelEffort(String engine,String model){CatalogLoader.loadEffort(this,engine,model);}
     void installRuntime(){
         new AlertDialog.Builder(this).setTitle("Install private runtime?").setMessage("Download Debian ARM64, Git, Python, certificates and SSH into Workbench. Allow about 100 MB download and 500 MB storage. Existing Termux data stays untouched. No accounts or projects are imported. SSH server stays off.")
             .setNegativeButton("Cancel",null).setPositiveButton("Install",(dialog,which)->launchJob("runtimeInstall","","/root",true,null)).show();
@@ -362,12 +340,6 @@ public final class MainActivity extends ComponentActivity {
                 if(operation.equals("resume"))job.put("sessionId",request.getString("sessionId"));
                 if(operation.equals("new")||operation.equals("resume"))ChatArchive.save(this,prefs,directory,engine);
                 if(request.optString("mode").equals("terminal"))job.put("terminalConfig",request);
-            }
-            if(kind.equals("providers")||kind.equals("effort")){
-                JSONObject request=new JSONObject(input);
-                job.put("project",request.optString("project",directory));
-                if(kind.equals("providers"))job.put("engines",request.getJSONArray("engines"));
-                else job.put("engine",request.getString("engine")).put("model",request.optString("model"));
             }
             if(kind.equals("tools"))job.put("toolsOperation",new JSONObject(input).optString("op"));
             if(kind.equals("workspace:save")||kind.equals("browser")){
@@ -456,37 +428,6 @@ public final class MainActivity extends ComponentActivity {
                 }catch(Exception failure){
                     edit.putString(chatKey("chatSessionsError",engine,p),failure.getMessage()==null?failure.toString():failure.getMessage());
                 }
-            }
-            else if(kind.equals("providers")){
-                JSONObject all;
-                try{all=truncated?new JSONObject():new JSONObject(out);}
-                catch(JSONException malformed){all=new JSONObject();}
-                JSONObject catalogs=all.optJSONObject("catalogs");
-                JSONArray engines=job.getJSONArray("engines");
-                String failure=null;
-                for(int i=0;i<engines.length();i++){
-                    String engine=engines.getString(i);
-                    JSONObject result=catalogs==null?null:catalogs.optJSONObject(engine);
-                    boolean good=ok&&result!=null&&result.optBoolean("ok");
-                    if(result==null)result=new JSONObject();
-                    if(!good){
-                        result.put("ok",false);
-                        if(result.optString("error").isEmpty())result.put("error",truncated?"The CLI model catalog exceeded the capture limit; the previous catalog was kept.":"Could not read this CLI's model catalog. Refresh to retry; the previous catalog was kept.");
-                        failure=result.optString("error");
-                    }
-                    result.put("engine",engine).put("project",p).put("refreshedAt",System.currentTimeMillis());
-                    edit.putString(catalogKey("catalogAttempt",engine,p),result.toString());
-                    if(good&&result.optBoolean("available",true)&&result.optString("setupRequired").isEmpty())
-                        edit.putString(catalogKey("catalogCache",engine,p),result.toString());
-                }
-                if(failure!=null)edit.putString("lastError",failure);else edit.remove("lastError");
-            }
-            else if(kind.equals("effort")){
-                JSONObject result;
-                try{result=truncated?new JSONObject():new JSONObject(out);}
-                catch(JSONException malformed){result=new JSONObject();}
-                if(!ok)result.put("ok",false);
-                edit.putString(effortKey(job.optString("engine"),p,job.optString("model")),result.toString());
             }
             else if(kind.equals("engines")){
                 JSONObject result;

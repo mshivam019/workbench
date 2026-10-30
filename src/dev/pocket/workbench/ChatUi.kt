@@ -122,19 +122,20 @@ internal object ChatUi {
         val attachments = ChatAttachments.draft(a, project)
         val copyingAttachments = ChatAttachments.isCopying(a, project)
         val enteredAt = remember(project) { System.currentTimeMillis() }
-        var requestedEngines by remember(project) { mutableStateOf(emptySet<String>()) }
+        var requestedEngines by remember { mutableStateOf(emptySet<String>()) }
         val catalogRaw = a.cachedModelCatalog(engine)
         val attemptRaw = a.latestModelCatalog(engine)
-        val catalog = remember(catalogRaw, engine, project) {
-            obj(catalogRaw).takeIf { it.optString("engine") == engine && it.optString("project") == project } ?: JSONObject()
+        // One global catalog per CLI: the same list appears in every project.
+        val catalog = remember(catalogRaw, engine) {
+            obj(catalogRaw).takeIf { it.optString("engine") == engine } ?: JSONObject()
         }
         val needsCapabilityRefresh = remember(catalog) {
             rows(catalog.optJSONArray("providers")).any { provider ->
                 rows(provider.optJSONArray("models")).any { !it.has("thinkingLevels") }
             }
         }
-        val attempt = remember(attemptRaw, engine, project) {
-            obj(attemptRaw).takeIf { it.optString("engine") == engine && it.optString("project") == project } ?: JSONObject()
+        val attempt = remember(attemptRaw, engine) {
+            obj(attemptRaw).takeIf { it.optString("engine") == engine } ?: JSONObject()
         }
         val setup = when {
             inventoryKnown && !inventoryDirty && engine.isNotBlank() && !engineInstalled -> "Saved ${engineName(engine)} CLI is no longer installed. Choose an installed CLI or reinstall it in Tools."
@@ -164,13 +165,12 @@ internal object ChatUi {
         }
         val job = pending(a)
         val running = job.optString("kind") == "chat" && job.optString("project") == project && !job.optBoolean("finished", true)
-        val loadingCatalog = job.optString("kind") == "providers" && job.optString("project") == project && !job.optBoolean("finished", true) &&
-            job.optJSONArray("engines")?.let { values -> (0 until values.length()).any { values.optString(it) == engine } } == true
+        val loadingCatalog = CatalogLoader.loading(a, engine)
         val loadingInventory = job.optString("kind") == "engines" && !job.optBoolean("finished", true)
         val syncing = job.optString("kind") == "chatSync" && job.optString("project") == project && job.optString("engine") == engine && !job.optBoolean("finished", true)
-        val loadingEffort = job.optString("kind") == "effort" && job.optString("model") == selectedModel && !job.optBoolean("finished", true)
-        LaunchedEffect(engine, selectedModel, busy, effort?.length()) {
-            if (choice?.thinkingDeferred == true && effort?.length() == 0 && !a.busy()) a.loadModelEffort(engine, choice.id)
+        val loadingEffort = a.prefs.getBoolean(CatalogLoader.effortLoadingKey(engine, selectedModel), false)
+        LaunchedEffect(engine, selectedModel, effort?.length()) {
+            if (choice?.thinkingDeferred == true && effort?.length() == 0) a.loadModelEffort(engine, choice.id)
         }
         val inventoryError = a.prefs.getString("engineInventoryError", "") ?: ""
         val inventoryMessage = when {
@@ -197,24 +197,25 @@ internal object ChatUi {
             if (syncInitialized && engineInstalled && !busy && !terminalMode && !handoff && !historyReady && syncError.isBlank() && !chooser) a.syncChat(engine)
         }
         LaunchedEffect(engine, busy, catalogRaw, inventoryRaw, inventoryDirty, requestedEngines, inventoryRequested, inventoryRefreshRequested, catalogRefreshRequested, chooser) {
-            if (!a.busy()) {
-                if (inventoryRefreshRequested || (!inventoryRequested && (!inventoryKnown || inventoryDirty))) {
+            if (inventoryRefreshRequested || (!inventoryRequested && (!inventoryKnown || inventoryDirty))) {
+                // Installed-CLI detection is a short queued command; catalogs load outside the queue.
+                if (!a.busy()) {
                     inventoryRequested = true
                     inventoryRefreshRequested = false
                     a.refreshEngineInventory()
-                } else if (engineInstalled && (catalogRefreshRequested || (catalog.length() == 0 && engine !in requestedEngines))) {
-                    // The selected CLI loads alone: running several CLIs at once slows each of them down.
-                    requestedEngines = requestedEngines + engine
-                    catalogRefreshRequested = false
-                    a.modelCatalogs(listOf(engine))
-                } else if (chooser && installedEngines.any { it.first !in requestedEngines && a.cachedModelCatalog(it.first).isEmpty() }) {
-                    // While the picker is open, prefetch the other CLIs that have no catalog yet, together.
-                    val wanted = installedEngines.map { it.first }.filter { it !in requestedEngines && a.cachedModelCatalog(it).isEmpty() }
-                    requestedEngines = requestedEngines + wanted
-                    a.modelCatalogs(wanted)
-                } else if (inventoryKnown && !inventoryDirty && !engineInstalled) {
-                    catalogRefreshRequested = false
                 }
+            } else if (engineInstalled && (catalogRefreshRequested || (catalog.length() == 0 && engine !in requestedEngines))) {
+                // The selected CLI loads first; running several CLIs at once slows each of them down.
+                requestedEngines = requestedEngines + engine
+                catalogRefreshRequested = false
+                a.modelCatalogs(listOf(engine))
+            } else if (chooser && installedEngines.any { it.first !in requestedEngines && a.cachedModelCatalog(it.first).isEmpty() }) {
+                // While the picker is open, queue the other CLIs that have no catalog yet, together.
+                val wanted = installedEngines.map { it.first }.filter { it !in requestedEngines && a.cachedModelCatalog(it).isEmpty() }
+                requestedEngines = requestedEngines + wanted
+                a.modelCatalogs(wanted)
+            } else if (inventoryKnown && !inventoryDirty && !engineInstalled) {
+                catalogRefreshRequested = false
             }
         }
         val list = rememberLazyListState()
