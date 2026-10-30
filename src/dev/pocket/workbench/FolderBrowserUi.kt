@@ -1,6 +1,5 @@
 package dev.pocket.workbench
 
-import android.content.SharedPreferences
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -71,15 +70,9 @@ internal object FolderBrowserUi {
 
     @Composable
     fun Screen(a: MainActivity, busy: Boolean, picking: Boolean, close: () -> Unit) {
-        var preferenceRevision by remember { mutableIntStateOf(0) }
-        DisposableEffect(a) {
-            val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> preferenceRevision++ }
-            a.prefs.registerOnSharedPreferenceChangeListener(listener)
-            onDispose { a.prefs.unregisterOnSharedPreferenceChangeListener(listener) }
-        }
-        @Suppress("UNUSED_VARIABLE") val observed = preferenceRevision
+        @Suppress("UNUSED_VARIABLE") val observed = rememberPrefsRevision(a)
         val resultRaw = a.prefs.getString("browser", "") ?: ""
-        val result = remember(resultRaw) { json(resultRaw) }
+        val result = remember(resultRaw) { jsonObject(resultRaw) }
         var path by rememberSaveable {
             mutableStateOf(a.prefs.getString("browserPath", "/root")?.takeIf { it.startsWith('/') } ?: "/root")
         }
@@ -95,7 +88,7 @@ internal object FolderBrowserUi {
         var entryName by rememberSaveable { mutableStateOf("") }
         var createdFileName by rememberSaveable { mutableStateOf("") }
         var cachedDocument by remember { mutableStateOf<JSONObject?>(null) }
-        val listing = remember(listingRaw) { json(listingRaw) }
+        val listing = remember(listingRaw) { jsonObject(listingRaw) }
         val hasListing = listing.has("entries") && listing.optString("path") == path
         val matchingDocument = result.takeIf {
             filePath.isNotEmpty() && it.optString("path") == filePath && it.has("content") && it.has("revision")
@@ -107,7 +100,7 @@ internal object FolderBrowserUi {
         val showDocument = !picking && file != null
         val target = filePath.ifEmpty { path }
         val operation = if (filePath.isEmpty()) "browse" else "runtime-file"
-        val importState = remember(a.prefs.getString(PhoneImport.STATE, "")) { json(a.prefs.getString(PhoneImport.STATE, "") ?: "") }
+        val importState = remember(a.prefs.getString(PhoneImport.STATE, "")) { jsonObject(a.prefs.getString(PhoneImport.STATE, "")) }
         val importing = importState.optString("state") == "copying"
         val imported = if (importState.optString("state") == "done" && importState.optString("destination") == path) importState.optLong("at") else 0L
         val requestKey = "$operation:$target:$reload:$imported"
@@ -341,6 +334,4 @@ internal object FolderBrowserUi {
             }
         }
     }
-
-    private fun json(value: String): JSONObject = try { JSONObject(value) } catch (_: Exception) { JSONObject() }
 }

@@ -3,7 +3,6 @@ package dev.pocket.workbench
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.SharedPreferences
 import android.net.ConnectivityManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
@@ -56,14 +55,7 @@ internal object SshUi {
     }
 
     @Composable fun Screen(a:MainActivity,busy:Boolean,close:()->Unit) {
-        var revision by remember {mutableIntStateOf(0)}
-        DisposableEffect(a) {
-            val listener=SharedPreferences.OnSharedPreferenceChangeListener {_,key->
-                if(key=="ssh"||key=="sshServer"||key=="lastError")revision++
-            }
-            a.prefs.registerOnSharedPreferenceChangeListener(listener)
-            onDispose {a.prefs.unregisterOnSharedPreferenceChangeListener(listener)}
-        }
+        val revision=rememberPrefsRevision(a) {it=="ssh"||it=="sshServer"||it=="lastError"}
         val data=remember(revision) {obj(a.prefs.getString("ssh","{}"))}
         val owned=remember(revision) {SshService.state(a)}
         val backend=data.optJSONObject("server")?:JSONObject()

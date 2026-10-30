@@ -1,7 +1,6 @@
 package dev.pocket.workbench
 
 import android.content.Intent
-import android.content.SharedPreferences
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -24,14 +23,7 @@ import androidx.compose.ui.unit.dp
 @OptIn(ExperimentalMaterial3Api::class)
 internal object TerminalSessionsUi {
     @Composable fun Screen(a: MainActivity, openSsh: () -> Unit, close: () -> Unit) {
-        var revision by remember { mutableIntStateOf(0) }
-        DisposableEffect(a) {
-            val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-                if (key == "terminalRevision" || key == "ssh") revision++
-            }
-            a.prefs.registerOnSharedPreferenceChangeListener(listener)
-            onDispose { a.prefs.unregisterOnSharedPreferenceChangeListener(listener) }
-        }
+        val revision = rememberPrefsRevision(a) { it == "terminalRevision" || it == "ssh" }
         val sessions = remember(revision) { TerminalPane.activeSessions() }
         val nativeSessions = remember(revision) { NativeAgentSession.activeSessions() }
         val hosts = remember(revision) { SshUi.hosts(a) }

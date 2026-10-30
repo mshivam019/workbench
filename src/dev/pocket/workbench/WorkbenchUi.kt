@@ -91,13 +91,7 @@ object WorkbenchUi {
     private fun request(vararg values: Pair<String, Any>): JSONObject = JSONObject().apply { values.forEach { (k,v) -> put(k,v) } }
 
     @Composable private fun Workspace(a: MainActivity) {
-        var revision by remember { mutableIntStateOf(0) }
-        DisposableEffect(a) {
-            val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> revision++ }
-            a.prefs.registerOnSharedPreferenceChangeListener(listener)
-            onDispose { a.prefs.unregisterOnSharedPreferenceChangeListener(listener) }
-        }
-        @Suppress("UNUSED_VARIABLE") val observed = revision
+        @Suppress("UNUSED_VARIABLE") val observed = rememberPrefsRevision(a)
         if(!AppRuntime(a).ready()) {RuntimeSetup(a,a.busy(),a.prefs.getString("runtimeState","new")?:"new",a.prefs.getString("runtimeStep","")?:"",a.prefs.getString("lastError","")?:"");return}
         val project = a.project()
         val tab = a.prefs.getString("tab", "Chat") ?: "Chat"
@@ -325,13 +319,8 @@ object WorkbenchUi {
         val file=obj(a.stored("workspace:file"))
         val listing=array(a.stored("workspace:files")).objects()
         // Files is skipped on unrelated preference changes, so observe the import result directly.
-        var importRaw by remember { mutableStateOf(a.prefs.getString(PhoneImport.STATE,"")?:"") }
-        DisposableEffect(a) {
-            val listener=SharedPreferences.OnSharedPreferenceChangeListener { prefs,key -> if(key==PhoneImport.STATE) importRaw=prefs.getString(key,"")?:"" }
-            a.prefs.registerOnSharedPreferenceChangeListener(listener)
-            onDispose { a.prefs.unregisterOnSharedPreferenceChangeListener(listener) }
-        }
-        val importState=obj(importRaw)
+        val importRevision=rememberPrefsRevision(a) { it==PhoneImport.STATE }
+        val importState=remember(importRevision) { obj(a.prefs.getString(PhoneImport.STATE,"")?:"") }
         val destination=project.trimEnd('/')+(if(folder.isEmpty())"" else "/$folder")
         val importing=importState.optString("state")=="copying"
         val wanted=folder+"\n"+query+"\n"+(if(importState.optString("state")=="done") importState.optLong("at") else 0L)
@@ -628,17 +617,14 @@ object WorkbenchUi {
     @Composable private fun Run(a:MainActivity,busy:Boolean) {
         var command by rememberSaveable(a.project()) {mutableStateOf(a.stored("command"))}
         Column(Modifier.fillMaxSize().padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                AssistChip(onClick={command="pnpm test";a.save("command",command)},label={Text("pnpm test")})
-                AssistChip(onClick={command="git status --short";a.save("command",command)},label={Text("Git status")})
-                AssistChip(onClick={a.terminal()},label={Text("Terminal")},enabled=!busy)
-            }
+            LocalDev.Shortcuts(a,a.project(),busy) {script->command=script;a.save("command",script);a.execute("run",script,a.project(),null)}
             OutlinedTextField(command,{command=it;a.save("command",it)},Modifier.fillMaxWidth(),label={Text("Shell command")},minLines=2,maxLines=5,
                 trailingIcon={if(command.isNotEmpty())IconButton(onClick={command="";a.save("command","")}){Icon(Icons.Default.Close,"Clear command")}})
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                 Button(onClick={a.execute("run",command,a.project(),null)},enabled=command.isNotBlank()&&!busy){Icon(Icons.Default.PlayArrow,null);Text("Run command")}
                 if(busy) Loading.Spinner()
             }
+            LocalDev.Ports(a)
             val output=a.stored("run")
             SelectionContainer(Modifier.weight(1f).verticalScroll(rememberScrollState()).fillMaxWidth()) {Text(output,fontFamily=FontFamily.Monospace,fontSize=12.sp)}
         }

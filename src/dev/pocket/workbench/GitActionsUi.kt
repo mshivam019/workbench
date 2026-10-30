@@ -1,6 +1,5 @@
 package dev.pocket.workbench
 
-import android.content.SharedPreferences
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -17,12 +16,7 @@ import org.json.JSONObject
 /** Explicit local Git shortcuts. Existing workspace jobs retain results and errors. */
 internal object GitActionsUi {
     @Composable fun Actions(a: MainActivity, project: String, state: JSONObject, busy: Boolean, modifier: Modifier = Modifier) {
-        var revision by remember { mutableIntStateOf(0) }
-        DisposableEffect(a) {
-            val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> revision++ }
-            a.prefs.registerOnSharedPreferenceChangeListener(listener)
-            onDispose { a.prefs.unregisterOnSharedPreferenceChangeListener(listener) }
-        }
+        val revision = rememberPrefsRevision(a)
         var mode by rememberSaveable(project) { mutableStateOf("") }
         var branch by rememberSaveable(project) { mutableStateOf("") }
         var target by rememberSaveable(project) { mutableStateOf("") }

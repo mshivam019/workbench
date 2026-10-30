@@ -191,14 +191,41 @@ def omp_models(request):
     return {"ok": True, "engine": "omp", "providers": list(providers.values()), "defaultModel": default,
             "source": "omp_rpc_get_available_models", "detail": "OMP-selectable models only, including configured custom/extension models. Configured authentication is not proof of live access or subscription entitlement."}
 
+def catalogs(request):
+    """Read several CLIs' catalogs at once; each CLI's own startup dominates, so run them in parallel."""
+    from concurrent.futures import ThreadPoolExecutor
+    wanted = request.get("engines")
+    if not isinstance(wanted, list) or not wanted or not all(engine in ENGINES for engine in wanted):
+        raise ProviderError("Choose installed CLIs to load.")
+
+    def one(engine):
+        try:
+            return engine, models({"engine": engine, "project": request.get("project")})
+        except (ProviderError, OSError, ValueError, KeyError, TypeError, ImportError, subprocess.TimeoutExpired) as error:
+            return engine, {"ok": False, "engine": engine, "error": str(error) if isinstance(error, ProviderError) else "Could not read this CLI's catalog or account configuration."}
+
+    with ThreadPoolExecutor(max_workers=len(wanted)) as pool:
+        return {"ok": True, "catalogs": dict(pool.map(one, list(dict.fromkeys(wanted))))}
+
+def effort(request):
+    """Reasoning levels for one selected model, for CLIs whose catalog defers them."""
+    engine, selection = request.get("engine"), request.get("model")
+    if engine != "gemini" or not isinstance(selection, str) or not selection.startswith("agy/"):
+        raise ProviderError("This CLI reports reasoning levels in its catalog.")
+    module = importlib.import_module("gemini_provider")
+    env = engine_environment()
+    project = str(Path(request.get("project") or Path.home()).resolve(strict=True))
+    levels = module.thinking_metadata(module.executable(env), selection[len("agy/"):], project, env)
+    return {"ok": True, "engine": engine, "model": selection, **levels}
+
 
 def main():
     request = None
     try:
         request = json.load(sys.stdin)
-        if not isinstance(request, dict) or request.get("op") not in ("models", "engines"):
-            raise ProviderError("Expected a models or engines operation.")
-        result = engines() if request["op"] == "engines" else models(request)
+        if not isinstance(request, dict) or request.get("op") not in ("catalogs", "engines", "effort"):
+            raise ProviderError("Expected a catalogs, engines or effort operation.")
+        result = engines() if request["op"] == "engines" else effort(request) if request["op"] == "effort" else catalogs(request)
     except (ProviderError, OSError, ValueError, KeyError, TypeError, ImportError, subprocess.TimeoutExpired):
         # Only curated errors are returned: upstream output can contain credentials.
         error = sys.exc_info()[1]

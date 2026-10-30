@@ -2,7 +2,6 @@ package dev.pocket.workbench
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.content.SharedPreferences
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
@@ -50,7 +49,8 @@ internal object ChatUi {
     private fun engineName(id: String) = engines.firstOrNull { it.first == id }?.second ?: id
     private fun pending(a: MainActivity) = obj(a.prefs.getString("job." + a.prefs.getString("pending", ""), "{}"))
 
-    private data class ModelRow(val provider: String, val id: String, val name: String, val available: Boolean, val auth: String, val thinkingLevels: List<String>, val defaultThinkingLevel: String?)
+    private data class ModelRow(val provider: String, val id: String, val name: String, val available: Boolean, val auth: String, val thinkingLevels: List<String>, val defaultThinkingLevel: String?, val thinkingDeferred: Boolean = false)
+    private fun levels(values: JSONArray?) = values?.let { (0 until it.length()).mapNotNull { i -> it.optString(i).takeIf(String::isNotBlank) }.distinct() } ?: emptyList()
     private fun models(catalog: JSONObject): List<ModelRow> = rows(catalog.optJSONArray("providers")).flatMap { provider ->
         rows(provider.optJSONArray("models")).mapNotNull { model ->
             val id = model.optString("selectionId", model.optString("id"))
@@ -62,7 +62,8 @@ internal object ChatUi {
                 model.optJSONArray("thinkingLevels")?.let { values ->
                     (0 until values.length()).mapNotNull { values.optString(it).takeIf(String::isNotBlank) }.distinct()
                 } ?: emptyList(),
-                model.optString("defaultThinkingLevel").takeIf { it.isNotBlank() && it != "null" }
+                model.optString("defaultThinkingLevel").takeIf { it.isNotBlank() && it != "null" },
+                model.optBoolean("thinkingDeferred")
             )
         }
     }.distinctBy { it.id }
@@ -82,13 +83,7 @@ internal object ChatUi {
 
     @Composable fun Screen(a: MainActivity, busy: Boolean, onTools: () -> Unit) {
         val project = a.project()
-        var revision by remember { mutableIntStateOf(0) }
-        DisposableEffect(a) {
-            val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> revision++ }
-            a.prefs.registerOnSharedPreferenceChangeListener(listener)
-            onDispose { a.prefs.unregisterOnSharedPreferenceChangeListener(listener) }
-        }
-        @Suppress("UNUSED_VARIABLE") val observed = revision
+        @Suppress("UNUSED_VARIABLE") val observed = rememberPrefsRevision(a)
         val inventoryRaw = a.prefs.getString("engineInventory", "") ?: ""
         val inventory = remember(inventoryRaw) { obj(inventoryRaw) }
         val inventoryKnown = inventory.optBoolean("ok") && inventory.optJSONArray("engines") != null
@@ -156,10 +151,12 @@ internal object ChatUi {
         val modelRows = remember(catalog) { models(catalog) }
         val available = engineInstalled && catalog.optBoolean("ok") && catalog.optBoolean("available", true) && setup.isBlank()
         val choice = modelRows.firstOrNull { it.id == selectedModel && it.available }
-        val thinkingLevels = choice?.thinkingLevels ?: emptyList()
+        // Some CLIs need a separate start per model to report reasoning levels; load them only for the selected model.
+        val effort = if (choice?.thinkingDeferred == true) obj(a.modelEffort(engine, choice.id)) else null
+        val thinkingLevels = if (effort != null) levels(effort.optJSONArray("thinkingLevels")) else choice?.thinkingLevels ?: emptyList()
         val thinkingPreference = a.stored("thinking:$engine:$selectedModel")
         val thinkingLevel = thinkingPreference.takeIf { it in thinkingLevels } ?: ""
-        val defaultThinkingLevel = choice?.defaultThinkingLevel?.takeIf { it in thinkingLevels }
+        val defaultThinkingLevel = (if (effort != null) effort.optString("defaultThinkingLevel").takeIf { it.isNotBlank() && it != "null" } else choice?.defaultThinkingLevel)?.takeIf { it in thinkingLevels }
         var thinkingChooser by remember(engine, selectedModel) { mutableStateOf(false) }
         val openSetup = {
             a.suggestedSetupTool = attempt.optString("setupTool", if (engine == "gemini") "google-ai" else engine)
@@ -167,9 +164,14 @@ internal object ChatUi {
         }
         val job = pending(a)
         val running = job.optString("kind") == "chat" && job.optString("project") == project && !job.optBoolean("finished", true)
-        val loadingCatalog = job.optString("kind") == "providers" && job.optString("project") == project && job.optString("engine") == engine && !job.optBoolean("finished", true)
+        val loadingCatalog = job.optString("kind") == "providers" && job.optString("project") == project && !job.optBoolean("finished", true) &&
+            job.optJSONArray("engines")?.let { values -> (0 until values.length()).any { values.optString(it) == engine } } == true
         val loadingInventory = job.optString("kind") == "engines" && !job.optBoolean("finished", true)
         val syncing = job.optString("kind") == "chatSync" && job.optString("project") == project && job.optString("engine") == engine && !job.optBoolean("finished", true)
+        val loadingEffort = job.optString("kind") == "effort" && job.optString("model") == selectedModel && !job.optBoolean("finished", true)
+        LaunchedEffect(engine, selectedModel, busy, effort?.length()) {
+            if (choice?.thinkingDeferred == true && effort?.length() == 0 && !a.busy()) a.loadModelEffort(engine, choice.id)
+        }
         val inventoryError = a.prefs.getString("engineInventoryError", "") ?: ""
         val inventoryMessage = when {
             loadingInventory -> "Detecting installed CLIs…"
@@ -194,16 +196,22 @@ internal object ChatUi {
         LaunchedEffect(syncInitialized, engineInstalled, busy, terminalMode, handoff, historyReady, syncError, chooser) {
             if (syncInitialized && engineInstalled && !busy && !terminalMode && !handoff && !historyReady && syncError.isBlank() && !chooser) a.syncChat(engine)
         }
-        LaunchedEffect(engine, busy, catalogRaw, inventoryRaw, inventoryDirty, requestedEngines, inventoryRequested, inventoryRefreshRequested, catalogRefreshRequested) {
+        LaunchedEffect(engine, busy, catalogRaw, inventoryRaw, inventoryDirty, requestedEngines, inventoryRequested, inventoryRefreshRequested, catalogRefreshRequested, chooser) {
             if (!a.busy()) {
                 if (inventoryRefreshRequested || (!inventoryRequested && (!inventoryKnown || inventoryDirty))) {
                     inventoryRequested = true
                     inventoryRefreshRequested = false
                     a.refreshEngineInventory()
                 } else if (engineInstalled && (catalogRefreshRequested || (catalog.length() == 0 && engine !in requestedEngines))) {
+                    // The selected CLI loads alone: running several CLIs at once slows each of them down.
                     requestedEngines = requestedEngines + engine
                     catalogRefreshRequested = false
-                    a.modelCatalog(engine)
+                    a.modelCatalogs(listOf(engine))
+                } else if (chooser && installedEngines.any { it.first !in requestedEngines && a.cachedModelCatalog(it.first).isEmpty() }) {
+                    // While the picker is open, prefetch the other CLIs that have no catalog yet, together.
+                    val wanted = installedEngines.map { it.first }.filter { it !in requestedEngines && a.cachedModelCatalog(it).isEmpty() }
+                    requestedEngines = requestedEngines + wanted
+                    a.modelCatalogs(wanted)
                 } else if (inventoryKnown && !inventoryDirty && !engineInstalled) {
                     catalogRefreshRequested = false
                 }
@@ -375,7 +383,8 @@ internal object ChatUi {
         }
         if (resumeChooser) ChatSessionsUi.Dialog(a, engine, busy) { resumeChooser = false }
         if (chooser) ModelChooser(
-            engine, selectedModel, catalog, modelRows, loadingCatalog || loadingInventory, busy || terminalActive || handoff, catalogStatus, setup, refreshError,
+            // Choosing a model or reasoning level only saves a preference, so a background job need not block it.
+            engine, selectedModel, catalog, modelRows, loadingCatalog || loadingInventory, terminalActive || handoff, catalogStatus, setup, refreshError,
             installedEngines, inventoryMessage, engineInstalled,
             onEngine = { id -> if (id != engine) a.save("engine", id) },
             onRefresh = refresh,
@@ -383,9 +392,9 @@ internal object ChatUi {
             onTools = { chooser = false; openSetup() }, onClose = { chooser = false },
             settings = {
                 Box {
-                    OutlinedButton(onClick = { thinkingChooser = true }, enabled = thinkingLevels.isNotEmpty() && !busy && !terminalActive && !handoff) {
-                        Text("Reasoning · " + thinkingLevel.ifBlank { "CLI default" })
-                        Icon(Icons.Default.ExpandMore, null)
+                    OutlinedButton(onClick = { thinkingChooser = true }, enabled = thinkingLevels.isNotEmpty() && !terminalActive && !handoff) {
+                        Text("Reasoning · " + if (loadingEffort) "loading…" else thinkingLevel.ifBlank { "CLI default" })
+                        if (loadingEffort) Loading.Spinner(Modifier.padding(start = 8.dp), size = 16.dp) else Icon(Icons.Default.ExpandMore, null)
                     }
                     DropdownMenu(expanded = thinkingChooser, onDismissRequest = { thinkingChooser = false }) {
                         DropdownMenuItem(

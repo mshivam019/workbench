@@ -310,8 +310,16 @@ public final class MainActivity extends ComponentActivity {
         try{return execute("engines","python3 /root/.local/share/workbench/providers.py",HOME,new JSONObject().put("op","engines").toString());}
         catch(JSONException error){message(error.toString());return false;}
     }
-    boolean modelCatalog(String engine){
-        try{return execute("providers","python3 /root/.local/share/workbench/providers.py",HOME,new JSONObject().put("op","models").put("engine",engine).put("project",project().isEmpty()?HOME:project()).toString());}
+    /** Loads the given CLIs' catalogs for this project in one job; the runtime reads them in parallel. */
+    boolean modelCatalogs(java.util.Collection<String> engines){
+        try{return execute("providers","python3 /root/.local/share/workbench/providers.py",HOME,new JSONObject().put("op","catalogs").put("engines",new JSONArray(engines)).put("project",project().isEmpty()?HOME:project()).toString());}
+        catch(JSONException error){message(error.toString());return false;}
+    }
+    private static String effortKey(String engine,String project,String model){return "effort:"+engine+":"+project+":"+model;}
+    /** Reasoning levels for the selected model; empty until loaded for CLIs that defer them. */
+    String modelEffort(String engine,String model){return prefs.getString(effortKey(engine,project(),model),"");}
+    boolean loadModelEffort(String engine,String model){
+        try{return execute("effort","python3 /root/.local/share/workbench/providers.py",HOME,new JSONObject().put("op","effort").put("engine",engine).put("model",model).put("project",project().isEmpty()?HOME:project()).toString());}
         catch(JSONException error){message(error.toString());return false;}
     }
     void installRuntime(){
@@ -355,9 +363,11 @@ public final class MainActivity extends ComponentActivity {
                 if(operation.equals("new")||operation.equals("resume"))ChatArchive.save(this,prefs,directory,engine);
                 if(request.optString("mode").equals("terminal"))job.put("terminalConfig",request);
             }
-            if(kind.equals("providers")){
+            if(kind.equals("providers")||kind.equals("effort")){
                 JSONObject request=new JSONObject(input);
-                job.put("engine",request.getString("engine")).put("project",request.optString("project",directory));
+                job.put("project",request.optString("project",directory));
+                if(kind.equals("providers"))job.put("engines",request.getJSONArray("engines"));
+                else job.put("engine",request.getString("engine")).put("model",request.optString("model"));
             }
             if(kind.equals("tools"))job.put("toolsOperation",new JSONObject(input).optString("op"));
             if(kind.equals("workspace:save")||kind.equals("browser")){
@@ -448,20 +458,35 @@ public final class MainActivity extends ComponentActivity {
                 }
             }
             else if(kind.equals("providers")){
+                JSONObject all;
+                try{all=truncated?new JSONObject():new JSONObject(out);}
+                catch(JSONException malformed){all=new JSONObject();}
+                JSONObject catalogs=all.optJSONObject("catalogs");
+                JSONArray engines=job.getJSONArray("engines");
+                String failure=null;
+                for(int i=0;i<engines.length();i++){
+                    String engine=engines.getString(i);
+                    JSONObject result=catalogs==null?null:catalogs.optJSONObject(engine);
+                    boolean good=ok&&result!=null&&result.optBoolean("ok");
+                    if(result==null)result=new JSONObject();
+                    if(!good){
+                        result.put("ok",false);
+                        if(result.optString("error").isEmpty())result.put("error",truncated?"The CLI model catalog exceeded the capture limit; the previous catalog was kept.":"Could not read this CLI's model catalog. Refresh to retry; the previous catalog was kept.");
+                        failure=result.optString("error");
+                    }
+                    result.put("engine",engine).put("project",p).put("refreshedAt",System.currentTimeMillis());
+                    edit.putString(catalogKey("catalogAttempt",engine,p),result.toString());
+                    if(good&&result.optBoolean("available",true)&&result.optString("setupRequired").isEmpty())
+                        edit.putString(catalogKey("catalogCache",engine,p),result.toString());
+                }
+                if(failure!=null)edit.putString("lastError",failure);else edit.remove("lastError");
+            }
+            else if(kind.equals("effort")){
                 JSONObject result;
                 try{result=truncated?new JSONObject():new JSONObject(out);}
                 catch(JSONException malformed){result=new JSONObject();}
-                if(!ok||!result.optBoolean("ok")){
-                    result.put("ok",false);
-                    if(result.optString("error").isEmpty())result.put("error",truncated?"The CLI model catalog exceeded the capture limit; the previous catalog was kept.":"Could not read this CLI's model catalog. Refresh to retry; the previous catalog was kept.");
-                }
-                String engine=job.optString("engine");
-                result.put("engine",engine).put("project",p).put("refreshedAt",System.currentTimeMillis());
-                edit.putString(catalogKey("catalogAttempt",engine,p),result.toString());
-                if(ok&&result.optBoolean("ok")&&result.optBoolean("available",true)&&result.optString("setupRequired").isEmpty()){
-                    edit.putString(catalogKey("catalogCache",engine,p),result.toString()).remove("lastError");
-                }else if(!result.optBoolean("ok"))edit.putString("lastError",result.optString("error"));
-                else edit.remove("lastError");
+                if(!ok)result.put("ok",false);
+                edit.putString(effortKey(job.optString("engine"),p,job.optString("model")),result.toString());
             }
             else if(kind.equals("engines")){
                 JSONObject result;

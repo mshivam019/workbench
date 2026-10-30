@@ -1,6 +1,5 @@
 package dev.pocket.workbench
 
-import android.content.SharedPreferences
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -24,12 +23,7 @@ import org.json.JSONObject
 internal object GithubCloneUi {
     private const val resultKey = "workspace:github-repos:"
     @Composable fun Screen(a: MainActivity, busy: Boolean, close: () -> Unit) {
-        var revision by remember { mutableIntStateOf(0) }
-        DisposableEffect(a) {
-            val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> revision++ }
-            a.prefs.registerOnSharedPreferenceChangeListener(listener)
-            onDispose { a.prefs.unregisterOnSharedPreferenceChangeListener(listener) }
-        }
+        val revision = rememberPrefsRevision(a)
         val raw = remember(revision) { a.prefs.getString(resultKey, "") ?: "" }
         val error = remember(revision) { a.prefs.getString("lastError", "") ?: "" }
         val project = remember(revision) { a.project() }

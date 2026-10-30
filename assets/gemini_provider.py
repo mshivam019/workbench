@@ -77,8 +77,8 @@ def catalog(request, env):
         if not match:
             raise SafeError("Antigravity's model listing format changed. Inspect 'agy models' in Tools; Workbench did not guess model IDs.")
         if not any(item["id"] == match[1] for item in models):
-            models.append({"id": match[1], "name": match[2], "available": True,
-                           **thinking_metadata(binary, match[1], project, env)})
+            # Effort levels need one CLI start per model, so they load only after a model is selected.
+            models.append({"id": match[1], "name": match[2], "available": True, "thinkingDeferred": True})
     if not models:
         raise SafeError("Antigravity did not return the documented 'agy models' slug/name listing. Inspect 'agy models' in its terminal; Workbench did not guess model IDs.")
     return {"ok": True, "engine": "gemini", "providers": [{"id": "agy", "name": "Antigravity", "models": models,

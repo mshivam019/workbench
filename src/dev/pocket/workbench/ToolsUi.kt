@@ -1,6 +1,5 @@
 package dev.pocket.workbench
 
-import android.content.SharedPreferences
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,10 +20,7 @@ import org.json.JSONObject
 
 /** Optional downloads and per-user CLI accounts; credentials never enter Compose state. */
 internal object ToolsUi {
-    private fun parse(value: String?): JSONObject = try { JSONObject(value ?: "{}") } catch (_: Exception) { JSONObject() }
-    private fun JSONObject.objects(name: String): List<JSONObject> = optJSONArray(name)?.let { values ->
-        (0 until values.length()).mapNotNull { values.optJSONObject(it) }
-    } ?: emptyList()
+    private fun JSONObject.objects(name: String): List<JSONObject> = optJSONArray(name).objectList()
 
     private fun terminal(a: MainActivity, action: String, id: String, title: String) {
         // IDs originate only in this catalog. No credential, URL or user-supplied
@@ -36,23 +32,16 @@ internal object ToolsUi {
 
     @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
     @Composable fun Screen(a: MainActivity, busy: Boolean, close: () -> Unit) {
-        var revision by remember { mutableIntStateOf(0) }
+        val revision = rememberPrefsRevision(a) { it == "tools" || it == "lastError" }
         DisposableEffect(a) {
             a.toolsScreenVisible = true
-            val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-                if (key == "tools" || key == "lastError") revision++
-            }
-            a.prefs.registerOnSharedPreferenceChangeListener(listener)
-            onDispose {
-                a.toolsScreenVisible = false
-                a.prefs.unregisterOnSharedPreferenceChangeListener(listener)
-            }
+            onDispose { a.toolsScreenVisible = false }
         }
         val suggestedTool = remember { a.suggestedSetupTool }
         DisposableEffect(suggestedTool) {
             onDispose { if (a.suggestedSetupTool == suggestedTool) a.suggestedSetupTool = "" }
         }
-        val data = remember(revision) { parse(a.prefs.getString("tools", "{}")) }
+        val data = remember(revision) { jsonObject(a.prefs.getString("tools", "{}")) }
         val tools = data.objects("tools").sortedBy { it.optString("id") != suggestedTool }
         var consent by remember { mutableStateOf<JSONObject?>(null) }
         BackHandler(onBack = close)

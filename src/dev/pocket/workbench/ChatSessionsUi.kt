@@ -1,6 +1,5 @@
 package dev.pocket.workbench
 
-import android.content.SharedPreferences
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -21,14 +20,7 @@ internal object ChatSessionsUi {
         val project = a.project()
         val cacheKey = "chatSessions:$engine:$project"
         val errorKey = "chatSessionsError:$engine:$project"
-        var revision by remember { mutableIntStateOf(0) }
-        DisposableEffect(a, cacheKey, errorKey) {
-            val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-                if (key == cacheKey || key == errorKey || key == "pending" || key == "terminalRevision" || key == "chatHandoff:$project") revision++
-            }
-            a.prefs.registerOnSharedPreferenceChangeListener(listener)
-            onDispose { a.prefs.unregisterOnSharedPreferenceChangeListener(listener) }
-        }
+        val revision = rememberPrefsRevision(a) { key -> key == cacheKey || key == errorKey || key == "pending" || key == "terminalRevision" || key == "chatHandoff:$project" }
         val cached = remember(revision, cacheKey) { runCatching { JSONObject(a.prefs.getString(cacheKey, "{}") ?: "{}") }.getOrDefault(JSONObject()) }
         val sessions = remember(cached) {
             val rows = cached.optJSONArray("sessions")

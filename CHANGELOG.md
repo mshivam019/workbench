@@ -9,6 +9,9 @@
 - Use one wavy circular spinner for all loading, shown on the page or modal that is loading: the model picker while a catalog loads or waits, and Changes, Files and Run in their own headers. Only Home keeps a spinner on its refresh action. Remove flat and linear progress bars.
 - Load the picker's model catalog before syncing chat history, so switching CLIs no longer waits 20–40 s per sync before models appear. Refresh stays available and queues a reload.
 - Refresh the Files list as soon as an import finishes.
+- Load Antigravity reasoning levels only for the selected model, cutting its catalog from about 90 s to about 10 s. Load the selected CLI's catalog first, then prefetch the remaining missing catalogs together. Model and reasoning choices stay available during unrelated background jobs.
+- Run shows project scripts (`package.json`, `Makefile`) as one-tap commands, starts dev servers in their own terminal, and finds running dev servers on common ports to open in the browser.
+- Replace per-screen SharedPreferences listener and JSON parsing boilerplate with shared helpers.
 - Shorten helper text across Home, Files, Chat, SSH, Tools and dialogs. The terminal header shows only its title, Copy and End, with status only while connecting or ending.
 
 ## 1.1.1 — 2026-10-30
