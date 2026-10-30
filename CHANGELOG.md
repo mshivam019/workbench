@@ -3,7 +3,9 @@
 ## Unreleased
 
 - Import files from phone storage into any Debian folder from Files or Debian files. Copies never overwrite existing files or follow links outside Debian.
-- Home's terminal button and the Terminals screen start either a Debian shell or a saved SSH host.
+- Home's terminal button opens the Debian shell directly, offering a menu only when SSH hosts are saved. Home → Sessions shows a live count and lists active terminals and chat CLIs first, then Debian shell and SSH launchers.
+- Fix a crash when opening a project whose saved Terminal view could not be restored; it now falls back to native chat.
+- Tools shows one row per tool with a single action (Install, Sign in or Start). Remove status-check, diagnostics and distribution-detail buttons.
 - Use one wavy circular spinner for all loading: app bar, centered placeholder or inline. Remove flat and linear progress bars.
 - Shorten helper text across Home, Files, Chat, SSH, Tools and dialogs. The terminal header shows only its title, Copy and End, with status only while connecting or ending.
 

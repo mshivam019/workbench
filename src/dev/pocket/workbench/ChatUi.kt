@@ -111,7 +111,12 @@ internal object ChatUi {
         var terminalConfirm by remember(project, engine) { mutableStateOf(false) }
         val terminalActive = a.chatTerminalActive()
         val selectedTerminalActive = TerminalPane.hasLiveSession(TerminalPane.chatKey(project, engine))
-        val terminalMode = a.chatTerminalVisible(engine) || selectedTerminalActive
+        val terminalCommand = if (selectedTerminalActive) "" else if (a.chatTerminalVisible(engine)) a.chatTerminalCommand(engine) else null
+        // A saved Terminal view without a live session or its handoff config cannot be restored; show native chat.
+        val terminalMode = selectedTerminalActive || terminalCommand != null
+        LaunchedEffect(project, engine, terminalMode) {
+            if (!terminalMode && a.chatTerminalVisible(engine)) a.prefs.edit().remove("chatTerminalView:$project").apply()
+        }
         val handoff = a.chatHandoffActive()
         val historyReady = a.chatHistoryReady(engine)
         val syncError = a.chatSyncError(engine)
@@ -279,7 +284,7 @@ internal object ChatUi {
                             TerminalPane(
                                 context, project, TerminalPane.chatKey(project, engine),
                                 "${engineName(engine)} · ${project.substringAfterLast('/')}",
-                                a.chatTerminalCommand(engine), true, null,
+                                terminalCommand ?: "", true, null,
                                 { a.chatTerminalEnded(project, engine) }
                             )
                         },

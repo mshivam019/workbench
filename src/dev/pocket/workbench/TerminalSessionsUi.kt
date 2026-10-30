@@ -13,7 +13,6 @@ import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Dns
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -24,19 +23,6 @@ import androidx.compose.ui.unit.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 internal object TerminalSessionsUi {
-    /** Starts a terminal: the local Debian shell or a saved SSH host. Shared by Home and this screen. */
-    @Composable fun LaunchMenu(a: MainActivity, expanded: Boolean, onDismiss: () -> Unit, openSsh: () -> Unit) {
-        DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-            DropdownMenuItem(text = { Text("Debian shell") }, leadingIcon = { Icon(Icons.Default.Terminal, null) }, onClick = { onDismiss(); a.terminal() })
-            val hosts = SshUi.hosts(a)
-            hosts.forEach { host ->
-                DropdownMenuItem(text = { Text(SshUi.label(host)) }, leadingIcon = { Icon(Icons.Default.Dns, null) }, onClick = { onDismiss(); SshUi.connect(a, host) })
-            }
-            HorizontalDivider()
-            DropdownMenuItem(text = { Text(if (hosts.isEmpty()) "Add SSH host" else "SSH hosts") }, leadingIcon = { Icon(Icons.Default.Settings, null) }, onClick = { onDismiss(); openSsh() })
-        }
-    }
-
     @Composable fun Screen(a: MainActivity, openSsh: () -> Unit, close: () -> Unit) {
         var revision by remember { mutableIntStateOf(0) }
         DisposableEffect(a) {
@@ -55,26 +41,15 @@ internal object TerminalSessionsUi {
         BackHandler(onBack = close)
         LaunchedEffect(Unit) { if (!a.prefs.contains("ssh") && !a.busy()) a.sshAction("status", org.json.JSONObject()) }
         Scaffold(topBar = {
-            TopAppBar(title = { Text("Terminals") }, navigationIcon = {
+            TopAppBar(title = { Text("Sessions") }, navigationIcon = {
                 IconButton(onClick = close) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
             })
         }) { padding ->
             LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(vertical = 8.dp)) {
-                item { Section("New") }
-                item {
-                    ListItem(headlineContent = { Text("Debian shell") }, leadingContent = { Icon(Icons.Default.Terminal, null) },
-                        colors = transparent, modifier = Modifier.clickable { a.terminal() })
+                item { Section("Active") }
+                if (sessions.isEmpty() && nativeSessions.isEmpty()) item {
+                    Text("No active sessions", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                items(hosts, key = { "host:" + it.optString("id") }) { host ->
-                    ListItem(headlineContent = { Text(SshUi.label(host)) }, supportingContent = { Text("SSH") },
-                        leadingContent = { Icon(Icons.Default.Dns, null) }, colors = transparent,
-                        modifier = Modifier.clickable { SshUi.connect(a, host) })
-                }
-                item {
-                    ListItem(headlineContent = { Text(if (hosts.isEmpty()) "Add SSH host" else "Manage SSH hosts") },
-                        leadingContent = { Icon(Icons.Default.Add, null) }, colors = transparent, modifier = Modifier.clickable(onClick = openSsh))
-                }
-                if (sessions.isNotEmpty() || nativeSessions.isNotEmpty()) item { Section("Open") }
                 items(sessions, key = { it.key }) { session ->
                     ListItem(
                         headlineContent = { Text(session.title) },
@@ -111,6 +86,20 @@ internal object TerminalSessionsUi {
                             close()
                         }
                     )
+                }
+                item { Section("New") }
+                item {
+                    ListItem(headlineContent = { Text("Debian shell") }, leadingContent = { Icon(Icons.Default.Terminal, null) },
+                        colors = transparent, modifier = Modifier.clickable { a.terminal() })
+                }
+                items(hosts, key = { "host:" + it.optString("id") }) { host ->
+                    ListItem(headlineContent = { Text(SshUi.label(host)) }, supportingContent = { Text("SSH") },
+                        leadingContent = { Icon(Icons.Default.Dns, null) }, colors = transparent,
+                        modifier = Modifier.clickable { SshUi.connect(a, host) })
+                }
+                item {
+                    ListItem(headlineContent = { Text(if (hosts.isEmpty()) "Add SSH host" else "Manage SSH hosts") },
+                        leadingContent = { Icon(Icons.Default.Add, null) }, colors = transparent, modifier = Modifier.clickable(onClick = openSsh))
                 }
             }
         }

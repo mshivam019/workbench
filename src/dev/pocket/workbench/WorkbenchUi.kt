@@ -127,10 +127,14 @@ object WorkbenchUi {
                 } },
                 navigationIcon = { if(project.isNotEmpty()) IconButton(onClick={a.onBackPressedDispatcher.onBackPressed()}) { Icon(Icons.AutoMirrored.Filled.ArrowBack,"Back") } },
                 actions = {
-                    var terminalMenu by remember { mutableStateOf(false) }
                     if(project.isEmpty()) Box {
-                        IconButton(onClick={terminalMenu=true}) { Icon(Icons.Default.Terminal,"Open terminal") }
-                        TerminalSessionsUi.LaunchMenu(a,terminalMenu,{terminalMenu=false}) {utility="ssh"}
+                        var terminalMenu by remember { mutableStateOf(false) }
+                        val hosts=SshUi.hosts(a)
+                        IconButton(onClick={if(hosts.isEmpty())a.terminal() else terminalMenu=true}) { Icon(Icons.Default.Terminal,"Open terminal") }
+                        DropdownMenu(expanded=terminalMenu,onDismissRequest={terminalMenu=false}) {
+                            DropdownMenuItem(text={Text("Debian shell")},leadingIcon={Icon(Icons.Default.Terminal,null)},onClick={terminalMenu=false;a.terminal()})
+                            hosts.forEach {host->DropdownMenuItem(text={Text(SshUi.label(host))},leadingIcon={Icon(Icons.Default.Dns,null)},onClick={terminalMenu=false;SshUi.connect(a,host)})}
+                        }
                     }
                     Loading.BarAction(busy) { if(project.isEmpty()) IconButton(onClick={a.workspace("projects",JSONObject())}) { Icon(Icons.Default.Refresh,"Refresh projects") } }
                     IconButton(onClick={actions=true}) { Icon(Icons.Default.MoreVert,"Commands") }
@@ -163,7 +167,7 @@ object WorkbenchUi {
                     IconButton(onClick={a.prefs.edit().remove("notice").apply()}) { Icon(Icons.Default.Close,"Dismiss result") }
                 }
             }
-            if(project.isEmpty()) Projects(a,busy,{pickingFolder=true;utility="files"},{route->pickingFolder=false;utility=route}) {newProject=true}
+            if(project.isEmpty()) Projects(a,busy,TerminalPane.activeSessions().size+NativeAgentSession.activeSessions().size,{pickingFolder=true;utility="files"},{route->pickingFolder=false;utility=route}) {newProject=true}
             else when(tab) {
                 "Chat" -> ChatUi.Screen(a,busy){utility="tools"}
                 "Files" -> Files(a,project,busy)
@@ -182,7 +186,7 @@ object WorkbenchUi {
             val commands=remember(a,project){buildList<Pair<String,()->Unit>> {
                 add("Switch project" to {a.projects()})
                 add("New local Git project" to {newProject=true})
-                add("Terminals" to {utility="sessions"})
+                add("Sessions" to {utility="sessions"})
                 add("Debian files" to {pickingFolder=false;utility="files"})
                 add("Tools & accounts" to {utility="tools"})
                 add("SSH" to {utility="ssh"})
@@ -194,7 +198,7 @@ object WorkbenchUi {
                 }
             }}
             commands.filter { matches(query,it.first)>=0 }.forEach { (label,action) ->
-                ListItem(headlineContent={Text(label,color=if(label=="Delete local project")MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)},colors=ListItemDefaults.colors(containerColor=Color.Transparent),modifier=Modifier.clickable(enabled=!busy||label in setOf("SSH","Tools & accounts","Debian files","Terminals")) {actions=false;action()})
+                ListItem(headlineContent={Text(label,color=if(label=="Delete local project")MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)},colors=ListItemDefaults.colors(containerColor=Color.Transparent),modifier=Modifier.clickable(enabled=!busy||label in setOf("SSH","Tools & accounts","Debian files","Sessions")) {actions=false;action()})
             }
             Spacer(Modifier.height(24.dp))
             }
@@ -227,7 +231,7 @@ object WorkbenchUi {
         }
     }
 
-    @Composable private fun Projects(a:MainActivity,busy:Boolean,onOpen:()->Unit,onUtility:(String)->Unit,onNew:()->Unit) {
+    @Composable private fun Projects(a:MainActivity,busy:Boolean,live:Int,onOpen:()->Unit,onUtility:(String)->Unit,onNew:()->Unit) {
         var query by rememberSaveable { mutableStateOf("") }
         var menuProject by remember {mutableStateOf<String?>(null)}
         var deleteTarget by remember {mutableStateOf<String?>(null)}
@@ -257,7 +261,7 @@ object WorkbenchUi {
                 }
             }
             item {Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                listOf("Terminals" to "sessions","Files" to "files","Tools" to "tools","SSH" to "ssh").forEach {(label,route)->
+                listOf((if(live>0)"Sessions $live" else "Sessions") to "sessions","Files" to "files","Tools" to "tools","SSH" to "ssh").forEach {(label,route)->
                     AssistChip(onClick={onUtility(route)},label={Text(label,Modifier.fillMaxWidth(),textAlign=androidx.compose.ui.text.style.TextAlign.Center,maxLines=1)},modifier=Modifier.weight(1f).heightIn(min=48.dp))
                 }
             }}

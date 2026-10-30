@@ -182,12 +182,13 @@ public final class MainActivity extends ComponentActivity {
         }
         return true;
     }
+    /** The CLI command for a chat terminal, or null when its handoff configuration is unavailable. */
     String chatTerminalCommand(String engine){
         try{
             JSONObject config=new JSONObject(prefs.getString("chatTerminalConfig:"+project(),"{}"));
-            if(!engine.equals(config.getString("engine")))throw new JSONException("The CLI handoff configuration is missing.");
-            return "exec python3 "+quote("/root/.local/share/workbench/chat_terminal.py")+" --engine "+quote(engine)+" --project "+quote(project())+" --model "+quote(config.getString("model"))+" --thinking-level "+quote(config.getString("thinkingLevel"));
-        }catch(JSONException error){throw new IllegalStateException("The CLI handoff configuration is missing.",error);}
+            if(!engine.equals(config.optString("engine"))||!config.has("model"))return null;
+            return "exec python3 "+quote("/root/.local/share/workbench/chat_terminal.py")+" --engine "+quote(engine)+" --project "+quote(project())+" --model "+quote(config.getString("model"))+" --thinking-level "+quote(config.optString("thinkingLevel"));
+        }catch(JSONException error){return null;}
     }
     void openChatTerminal(String engine,String model,String thinkingLevel){
         if(!canStartChatTerminal(engine))return;
