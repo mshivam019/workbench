@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 — 2026-10-31
 
 - Import files from phone storage into any Debian folder from Files or Debian files. Copies never overwrite existing files or follow links outside Debian.
 - Home's terminal button opens the Debian shell directly, offering a menu only when SSH hosts are saved. Home → Sessions shows a live count and lists active terminals and chat CLIs first, then Debian shell and SSH launchers.
