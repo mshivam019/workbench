@@ -136,7 +136,7 @@ object WorkbenchUi {
                             hosts.forEach {host->DropdownMenuItem(text={Text(SshUi.label(host))},leadingIcon={Icon(Icons.Default.Dns,null)},onClick={terminalMenu=false;SshUi.connect(a,host)})}
                         }
                     }
-                    Loading.BarAction(busy) { if(project.isEmpty()) IconButton(onClick={a.workspace("projects",JSONObject())}) { Icon(Icons.Default.Refresh,"Refresh projects") } }
+                    if(project.isEmpty()) Loading.BarAction(busy) { IconButton(onClick={a.workspace("projects",JSONObject())}) { Icon(Icons.Default.Refresh,"Refresh projects") } }
                     IconButton(onClick={actions=true}) { Icon(Icons.Default.MoreVert,"Commands") }
                 }
             ) },
@@ -324,7 +324,14 @@ object WorkbenchUi {
         var creating by rememberSaveable(project) { mutableStateOf(false) }
         val file=obj(a.stored("workspace:file"))
         val listing=array(a.stored("workspace:files")).objects()
-        val importState=obj(a.prefs.getString(PhoneImport.STATE,"")?:"")
+        // Files is skipped on unrelated preference changes, so observe the import result directly.
+        var importRaw by remember { mutableStateOf(a.prefs.getString(PhoneImport.STATE,"")?:"") }
+        DisposableEffect(a) {
+            val listener=SharedPreferences.OnSharedPreferenceChangeListener { prefs,key -> if(key==PhoneImport.STATE) importRaw=prefs.getString(key,"")?:"" }
+            a.prefs.registerOnSharedPreferenceChangeListener(listener)
+            onDispose { a.prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+        }
+        val importState=obj(importRaw)
         val destination=project.trimEnd('/')+(if(folder.isEmpty())"" else "/$folder")
         val importing=importState.optString("state")=="copying"
         val wanted=folder+"\n"+query+"\n"+(if(importState.optString("state")=="done") importState.optLong("at") else 0L)
@@ -340,7 +347,7 @@ object WorkbenchUi {
             OutlinedTextField(query,{query=it},Modifier.fillMaxWidth().padding(horizontal=16.dp),placeholder={Text("Find a file")},singleLine=true,leadingIcon={Icon(Icons.Default.Search,null)})
             Row(Modifier.fillMaxWidth().padding(start=16.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically) {
                 Text(if(query.isEmpty()) "/$folder" else "Matches",Modifier.weight(1f),style=MaterialTheme.typography.labelLarge,maxLines=1,overflow=TextOverflow.Ellipsis,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                if(importing) Box(Modifier.size(48.dp),contentAlignment=Alignment.Center){Loading.Spinner()}
+                if(importing||(busy&&listing.isNotEmpty())) Box(Modifier.size(48.dp),contentAlignment=Alignment.Center){Loading.Spinner()}
                 else IconButton(onClick={PhoneImport.pick(a,destination)},enabled=!busy){Icon(Icons.Default.FileUpload,"Import from phone")}
                 IconButton(onClick={newFile=true},enabled=!busy){Icon(Icons.AutoMirrored.Filled.NoteAdd,"New file")}
             }
@@ -558,7 +565,7 @@ object WorkbenchUi {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
                 Text(if(selected)diff.optString("path","Opening diff…") else "Source control",Modifier.weight(1f).padding(8.dp),maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.titleMedium)
-                IconButton(onClick={a.workspace("changes",JSONObject())},enabled=!busy){Icon(Icons.Default.Refresh,"Refresh changes")}
+                Loading.BarAction(busy) { IconButton(onClick={a.workspace("changes",JSONObject())}){Icon(Icons.Default.Refresh,"Refresh changes")} }
             }
             if(selected) {
                 Row(Modifier.padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically) {
@@ -628,7 +635,10 @@ object WorkbenchUi {
             }
             OutlinedTextField(command,{command=it;a.save("command",it)},Modifier.fillMaxWidth(),label={Text("Shell command")},minLines=2,maxLines=5,
                 trailingIcon={if(command.isNotEmpty())IconButton(onClick={command="";a.save("command","")}){Icon(Icons.Default.Close,"Clear command")}})
-            Button(onClick={a.execute("run",command,a.project(),null)},enabled=command.isNotBlank()&&!busy){Icon(Icons.Default.PlayArrow,null);Text("Run command")}
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                Button(onClick={a.execute("run",command,a.project(),null)},enabled=command.isNotBlank()&&!busy){Icon(Icons.Default.PlayArrow,null);Text("Run command")}
+                if(busy) Loading.Spinner()
+            }
             val output=a.stored("run")
             SelectionContainer(Modifier.weight(1f).verticalScroll(rememberScrollState()).fillMaxWidth()) {Text(output,fontFamily=FontFamily.Monospace,fontSize=12.sp)}
         }

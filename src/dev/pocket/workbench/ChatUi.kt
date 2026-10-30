@@ -190,8 +190,9 @@ internal object ChatUi {
         LaunchedEffect(project, engine) {
             syncInitialized = true
         }
-        LaunchedEffect(syncInitialized, engineInstalled, busy, terminalMode, handoff, historyReady, syncError) {
-            if (syncInitialized && engineInstalled && !busy && !terminalMode && !handoff && !historyReady && syncError.isBlank()) a.syncChat(engine)
+        // While the picker is open, its catalog load takes priority; history sync runs once it closes.
+        LaunchedEffect(syncInitialized, engineInstalled, busy, terminalMode, handoff, historyReady, syncError, chooser) {
+            if (syncInitialized && engineInstalled && !busy && !terminalMode && !handoff && !historyReady && syncError.isBlank() && !chooser) a.syncChat(engine)
         }
         LaunchedEffect(engine, busy, catalogRaw, inventoryRaw, inventoryDirty, requestedEngines, inventoryRequested, inventoryRefreshRequested, catalogRefreshRequested) {
             if (!a.busy()) {
@@ -475,7 +476,7 @@ internal object ChatUi {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("CLI & model", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                        Loading.BarAction(loading) { IconButton(onClick = onRefresh, enabled = !busy) { Icon(Icons.Default.Refresh, "Refresh installed CLIs and model catalog") } }
+                        Loading.BarAction(loading) { IconButton(onClick = onRefresh) { Icon(Icons.Default.Refresh, "Refresh installed CLIs and model catalog") } }
                         IconButton(onClick = onClose) { Icon(Icons.Default.Close, "Close model chooser") }
                     }
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -486,7 +487,8 @@ internal object ChatUi {
                     OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Search models") }, leadingIcon = { Icon(Icons.Default.Search, null) })
                     if (!loading && (setup.isNotBlank() || refreshError.isNotBlank())) Text(setup.ifBlank { "Refresh failed: $refreshError" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     settings()
-                    if (loading && matching.isEmpty()) Loading.Placeholder(modifier = Modifier.weight(1f))
+                    val waiting = engineInstalled && catalog.length() == 0 && setup.isBlank() && refreshError.isBlank()
+                    if ((loading || waiting) && matching.isEmpty()) Loading.Placeholder(if (loading) "Loading models…" else "Waiting for the current task…", Modifier.weight(1f))
                     else LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         if (matching.isEmpty()) item {
                             Text(if (query.isNotBlank()) "No matching models" else if (!available && setup.isBlank() && refreshError.isBlank()) "Refresh to load models" else "No models", Modifier.padding(vertical = 16.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
