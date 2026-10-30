@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Changes shows the branch's upstream with ahead/behind counts from local refs (Refresh never fetches) and offers Fetch, Pull (fast-forward only) and Push. Push confirms the remote, its URL with credentials hidden, and the target branch, and sets the upstream when missing.
+- On a non-default branch with a remote, Changes checks the branch's pull request and its checks through GitHub CLI and creates one against the default branch once the branch is pushed.
+- Stage or unstage single hunks from a file's diff. Stale diffs are refused without touching the index; new, renamed and mode-changed files are staged whole.
+- Run commands use their own lane, so Git, Files and chat sync keep working while a long command runs. Run keeps the last 20 commands per project with exit codes, lists scripts from `package.json`, `pyproject.toml`, `justfile`, `Taskfile.yml` and `Makefile`, summarizes test output with links to failing files, and shows running dev servers with live logs, detected ports, Open terminal and Stop.
+- Chat replies notify when they finish in the background, with direct reply from the notification and a live progress notification while the reply runs.
+- An open chat answers model-catalog refreshes from its already-running CLI instead of starting a new one.
+- Android integration: a Files-app root for `/root/GitHub` (projects only), Share to Workbench (save to a project or attach to chat), launcher shortcuts for recent projects and Terminal, a Debian shell Quick Settings tile, predictive back, the system photo picker for chat attachments, and a fingerprint/PIN check before starting the SSH server, setting the root password or opening sign-in terminals.
+- Tools → Diagnostics copies the recent app log, including the last crash's stack trace without message text.
+- Drop malformed saved project paths at launch and refuse to save them again.
+
 ## 1.2.0 — 2026-10-31
 
 - Import files from phone storage into any Debian folder from Files or Debian files. Copies never overwrite existing files or follow links outside Debian.

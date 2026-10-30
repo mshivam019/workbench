@@ -1,3 +1,4 @@
 <resources>
     <color name="workbench_accent">#82B1FF</color>
+    <color name="shortcut_background">#14171D</color>
 </resources>

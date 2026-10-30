@@ -122,7 +122,7 @@ final class JobJournal {
                 if((!job.optBoolean("finished")&&!OWNER.equals(job.optString("owner")))||("interrupted".equals(job.optString("state"))&&!job.optBoolean("recoveryPublished")))
                     interrupted(id,job.optString("failure","The Android process stopped before this command completed. Partial output is preserved. Its exit status is unknown; Workbench did not run it again."));
             }
-            prune(prefs.getString("pending",""));
+            prune(null);
         }
     }
     Writer stream(String id,boolean stderr)throws IOException {return new Writer(id,stderr);}
@@ -149,11 +149,14 @@ final class JobJournal {
         String text()throws IOException {return readText(file,"");}
         public void close()throws IOException {output.close();}
     }
+    /** Never expires the job being created or either lane's unconsumed result. */
     private void prune(String protectedId)throws IOException,JSONException {
         ArrayList<JSONObject> finished=new ArrayList<>();
+        String pending=prefs.getString("pending",""),runPending=prefs.getString("runPending","");
         for(String key:prefs.getAll().keySet())if(key.startsWith("job.")){
+            String id=key.substring(4);
             JSONObject job=new JSONObject(prefs.getString(key,"{}"));
-            if(job.optBoolean("finished")&&!key.substring(4).equals(protectedId)){job.put("id",key.substring(4));finished.add(job);}
+            if(job.optBoolean("finished")&&!id.equals(protectedId)&&!id.equals(pending)&&!id.equals(runPending)){job.put("id",id);finished.add(job);}
         }
         finished.sort(Comparator.comparingLong((JSONObject job)->job.optLong("createdAt")).reversed());
         long cutoff=System.currentTimeMillis()-MAX_AGE;

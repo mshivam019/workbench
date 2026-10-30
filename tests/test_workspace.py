@@ -777,6 +777,140 @@ class GitShortcutsTest(unittest.TestCase):
         self.assertEqual(self.git("status", "--porcelain=v1"), "")
         self.assertEqual(self.git("stash", "list"), "")
 
+    def test_ahead_behind_parsing(self):
+        self.assertEqual(workspace.parse_ahead_behind("2\t3\n"), {"behind": 2, "ahead": 3})
+        self.assertEqual(workspace.parse_ahead_behind("0 0"), {"behind": 0, "ahead": 0})
+        for bad in ("", "1", "a\tb", "1\t2\t3"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                workspace.parse_ahead_behind(bad)
+
+    def test_changes_report_upstream_counts_from_local_refs_only(self):
+        state = self.action("changes")
+        self.assertEqual((state["upstream"], state["remote"], state["ahead"], state["behind"]), ("", "", 0, 0))
+        peer = self.remote_fixture()
+        (peer / "remote.txt").write_text("remote update\n")
+        self.git("add", "--", "remote.txt", cwd=peer)
+        self.git("commit", "-m", "remote update", cwd=peer)
+        self.git("push", cwd=peer)
+        for name in ("one", "two"):
+            (self.root / name).write_text(name + "\n")
+            self.git("add", "--", name)
+            self.git("commit", "-m", name)
+        state = self.action("changes")
+        # Refresh never fetches: the peer's commit is unknown until an explicit fetch.
+        self.assertEqual((state["upstream"], state["remote"], state["remoteBranch"], state["ahead"], state["behind"]), ("origin/main", "origin", "main", 2, 0))
+        result = self.action("fetch")
+        self.assertEqual((result["changes"]["ahead"], result["changes"]["behind"]), (2, 1))
+
+    def test_push_requires_the_confirmed_destination_and_sets_upstream(self):
+        self.remote_fixture()
+        self.git("switch", "--create", "topic")
+        (self.root / "topic.txt").write_text("topic\n")
+        self.git("add", "--", "topic.txt")
+        self.git("commit", "-m", "topic")
+        state = self.action("changes")
+        self.assertEqual((state["upstream"], state["remote"], state["remoteBranch"]), ("", "origin", "topic"))
+        target = {key: state[key] for key in ("remote", "remoteUrl", "branch", "remoteBranch")}
+        with self.assertRaisesRegex(ValueError, "nothing was pushed"):
+            self.action("push", **{**target, "remoteBranch": "main"})
+        self.assertEqual(self.git("ls-remote", "origin", "refs/heads/topic"), "")
+        result = self.action("push", **target)
+        self.assertEqual((result["changes"]["upstream"], result["changes"]["ahead"]), ("origin/topic", 0))
+        self.assertEqual(self.git("ls-remote", "origin", "refs/heads/topic").split()[0], self.git("rev-parse", "HEAD").strip())
+
+    def test_remote_urls_are_redacted(self):
+        for url, shown in (("https://user:token@github.com/o/r.git", "https://***@github.com/o/r.git"),
+                           ("https://ghp_secret@github.com/o/r.git", "https://***@github.com/o/r.git"),
+                           ("ssh://git:pw@host/r.git", "ssh://git:***@host/r.git"),
+                           ("ssh://git@host/r.git", "ssh://git@host/r.git"),
+                           ("git@github.com:o/r.git", "git@github.com:o/r.git"),
+                           ("/srv/remote.git", "/srv/remote.git")):
+            self.assertEqual(workspace.redact_url(url), shown)
+
+    def test_check_summary(self):
+        rollup = [{"status": "COMPLETED", "conclusion": "SUCCESS"}, {"status": "IN_PROGRESS", "conclusion": ""},
+                  {"status": "COMPLETED", "conclusion": "FAILURE"}, {"state": "PENDING"}, {"state": "SUCCESS"}]
+        self.assertEqual(workspace.check_summary(rollup), {"passed": 2, "failed": 1, "pending": 2})
+        self.assertEqual(workspace.check_summary(None), {"passed": 0, "failed": 0, "pending": 0})
+
+    def test_pr_status_degrades_without_cli_auth_or_pull_request(self):
+        with mock.patch.object(workspace.shutil, "which", return_value=None):
+            self.assertEqual(self.action("pr-status")["state"], "unavailable")
+        done = lambda code, out=b"", err=b"": subprocess.CompletedProcess([], code, out, err)
+        with mock.patch.object(workspace.shutil, "which", return_value="/usr/bin/gh"), mock.patch.object(workspace, "gh") as gh:
+            gh.side_effect = [done(1)]
+            self.assertEqual(self.action("pr-status")["state"], "signed-out")
+            gh.side_effect = [done(0), done(1, err=b'no pull requests found for branch "main"')]
+            result = self.action("pr-status")
+            self.assertEqual((result["state"], result["suggestedTitle"], result["branch"]), ("none", "initial", "main"))
+            gh.side_effect = [done(0), done(1, err=b"https://user:secret@example.invalid failed")]
+            self.assertNotIn("secret", json.dumps(self.action("pr-status")))
+            payload = {"number": 7, "title": "Topic", "state": "OPEN", "url": "https://github.com/o/r/pull/7", "statusCheckRollup": [{"state": "SUCCESS"}]}
+            gh.side_effect = [done(0), done(0, json.dumps(payload).encode())]
+            result = self.action("pr-status")
+            self.assertEqual((result["state"], result["pr"]["number"], result["pr"]["checks"]["passed"]), ("open", 7, 1))
+
+    def test_pr_create_requires_a_pushed_branch(self):
+        self.remote_fixture()
+        self.git("switch", "--create", "topic")
+        with self.assertRaisesRegex(ValueError, "Push this branch"):
+            self.action("pr-create", title="Topic", body="")
+        with self.assertRaisesRegex(ValueError, "title"):
+            self.action("pr-create", title="two\nlines", body="")
+
+    def two_hunk_file(self):
+        lines = [f"line {n}\n" for n in range(1, 31)]
+        (self.root / "tracked.txt").write_text("".join(lines))
+        self.git("commit", "-am", "thirty lines")
+        lines[1] = "changed top\n"
+        lines[27] = "changed bottom\n"
+        (self.root / "tracked.txt").write_text("".join(lines))
+
+    def test_hunk_stage_and_unstage_on_temp_repo(self):
+        self.git("config", "diff.noprefix", "true")
+        self.two_hunk_file()
+        working = self.action("diff", path="tracked.txt", staged=False)
+        self.assertEqual(len(working["hunkIds"]), 2)
+        result = self.action("stage-hunk", path="tracked.txt", hunk=1, id=working["hunkIds"][1])
+        cached = self.git("diff", "--cached")
+        self.assertIn("+changed bottom", cached)
+        self.assertNotIn("changed top", cached)
+        self.assertIn("+changed top", self.git("diff"))
+        self.assertNotIn("changed bottom", self.git("diff"))
+        self.assertEqual(len(result["fileDiff"]["hunkIds"]), 1)
+        self.assertFalse(result["fileDiff"]["staged"])
+        self.assertEqual([row["path"] for row in result["changes"]["staged"]], ["tracked.txt"])
+        staged = self.action("diff", path="tracked.txt", staged=True)
+        self.assertEqual(len(staged["hunkIds"]), 1)
+        self.action("unstage-hunk", path="tracked.txt", hunk=0, id=staged["hunkIds"][0])
+        self.assertEqual(self.git("diff", "--cached"), "")
+        self.assertIn("changed bottom", self.git("diff"))
+        self.assertIn("changed bottom", (self.root / "tracked.txt").read_text())
+
+    def test_stale_hunk_is_refused_without_touching_the_index(self):
+        self.two_hunk_file()
+        working = self.action("diff", path="tracked.txt", staged=False)
+        text = (self.root / "tracked.txt").read_text().replace("changed top", "changed again")
+        (self.root / "tracked.txt").write_text(text)
+        for hunk, ident in ((0, working["hunkIds"][0]), (5, working["hunkIds"][0]), (1, working["hunkIds"][0])):
+            with self.subTest(hunk=hunk), self.assertRaisesRegex(ValueError, "out of date"):
+                self.action("stage-hunk", path="tracked.txt", hunk=hunk, id=ident)
+        self.assertEqual(self.git("diff", "--cached"), "")
+
+    def test_new_untracked_and_renamed_files_are_staged_whole(self):
+        (self.root / "new.txt").write_text("new\n")
+        self.git("add", "--", "new.txt")
+        self.assertEqual(self.action("diff", path="new.txt", staged=True)["hunkIds"], [])
+        with self.assertRaisesRegex(ValueError, "out of date"):
+            self.action("unstage-hunk", path="new.txt", hunk=0, id="0" * 64)
+        (self.root / "untracked.txt").write_text("untracked\n")
+        self.assertEqual(self.action("diff", path="untracked.txt", staged=False)["hunkIds"], [])
+        with self.assertRaisesRegex(ValueError, "as a whole"):
+            self.action("stage-hunk", path="untracked.txt", hunk=0, id="0" * 64)
+        self.git("mv", "tracked.txt", "moved.txt")
+        self.assertEqual(self.action("diff", path="moved.txt", paths=["moved.txt", "tracked.txt"], staged=True)["hunkIds"], [])
+
+
 
 if __name__ == "__main__":
     unittest.main()

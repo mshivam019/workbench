@@ -1,5 +1,8 @@
 package dev.pocket.workbench
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,6 +19,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 /** Optional downloads and per-user CLI accounts; credentials never enter Compose state. */
@@ -26,7 +32,9 @@ internal object ToolsUi {
         // IDs originate only in this catalog. No credential, URL or user-supplied
         // shell text is passed in arguments. Parent retains one dedicated PTY/key.
         if (!id.matches(Regex("[a-z-]+"))) return
-        a.terminalCommand("tools:$action:$id", title, "python3 /root/.local/share/workbench/tools.py terminal $action $id")
+        BiometricGate.require(a, title) {
+            a.terminalCommand("tools:$action:$id", title, "python3 /root/.local/share/workbench/tools.py terminal $action $id")
+        }
     }
 
 
@@ -77,6 +85,7 @@ internal object ToolsUi {
                             }
                         }
                     }
+                    item { DiagnosticsRow(a) }
                     if (suggestedTool.isNotBlank()) item {
                         val name = if (suggestedTool == "google-ai") "Antigravity" else tools.firstOrNull { it.optString("id") == suggestedTool }?.optString("name") ?: suggestedTool
                         Text("Set up $name to use it in chat.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
@@ -135,6 +144,29 @@ internal object ToolsUi {
         else -> ""
     }
 
+    /** Lifecycle and crash records hold no prompts, commands or terminal text, so they are safe to copy for a bug report. */
+    @Composable private fun DiagnosticsRow(a: MainActivity) {
+        val scope = rememberCoroutineScope()
+        var copying by remember { mutableStateOf(false) }
+        val crash by produceState<Long?>(null) { value = withContext(Dispatchers.IO) { AppLog.lastCrash() } }
+        val status = when (val time = crash) {
+            null -> ""
+            0L -> "No crashes"
+            else -> "Last crash " + DateUtils.getRelativeTimeSpanString(time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+        }
+        ToolRow("Diagnostics", status, action = {
+            Loading.BarAction(copying) {
+                TextButton(onClick = {
+                    copying = true
+                    scope.launch {
+                        val log = withContext(Dispatchers.IO) { AppLog.recent(200).joinToString("\n") }
+                        a.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Workbench diagnostics", log.ifEmpty { "No diagnostic records" }))
+                        copying = false
+                    }
+                }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy") }
+            }
+        })
+    }
     @Composable private fun ToolRow(name: String, status: String, action: @Composable () -> Unit, extra: @Composable ColumnScope.() -> Unit = {}) {
         Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
             Column(Modifier.padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -219,7 +251,9 @@ internal object ToolsUi {
         ToolRow("Tailscale", status, action = {
             when {
                 !installed -> FilledTonalButton(onClick = install, enabled = !busy && current) { Text("Install") }
-                connection == "needs_login" -> OutlinedButton(onClick = { a.terminalCommand("tailscale:login", "Tailscale sign-in", "exec python3 /root/.local/share/workbench/tailscale.py login") }, enabled = !busy) { Text("Sign in") }
+                connection == "needs_login" -> OutlinedButton(onClick = {
+                    BiometricGate.require(a, "Tailscale sign-in") { a.terminalCommand("tailscale:login", "Tailscale sign-in", "exec python3 /root/.local/share/workbench/tailscale.py login") }
+                }, enabled = !busy) { Text("Sign in") }
                 owned -> OutlinedButton(onClick = { a.stopTailscaleDaemon() }, enabled = !busy) { Text("Stop") }
                 else -> OutlinedButton(onClick = { a.terminalCommand("tailscale:daemon", "Tailscale daemon", "exec python3 /root/.local/share/workbench/tailscale.py serve") }, enabled = !busy) { Text("Start") }
             }

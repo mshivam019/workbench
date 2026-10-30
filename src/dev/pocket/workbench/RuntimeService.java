@@ -17,7 +17,8 @@ import java.util.concurrent.Executors;
 public final class RuntimeService extends Service {
     static final String PREFS="workbench-owned";
     static volatile boolean active;
-    private final java.util.concurrent.ExecutorService worker=Executors.newSingleThreadExecutor();
+    // Main queue and Run lane each execute one job at a time; `jobs` counts both for foreground/power ownership.
+    private final java.util.concurrent.ExecutorService worker=Executors.newSingleThreadExecutor(),runWorker=Executors.newSingleThreadExecutor();
     private final Handler main=new Handler(Looper.getMainLooper());
     private final java.util.concurrent.ScheduledExecutorService chatUpdates=Executors.newSingleThreadScheduledExecutor();
     private int jobs;
@@ -33,10 +34,11 @@ public final class RuntimeService extends Service {
     static void release(Context context){context.startService(new Intent(context,RuntimeService.class).setAction("release"));}
     static void residentChanged(Context context){if(active)context.startService(new Intent(context,RuntimeService.class).setAction("residents"));}
     @Override public void onCreate(){
-        super.onCreate();prefs=getSharedPreferences(PREFS,0);runtime=new AppRuntime(this);journal=new JobJournal(this);power=new RuntimePower(this,"runtime");AppLog.init(this);
+        super.onCreate();AppLog.init(this);prefs=getSharedPreferences(PREFS,0);runtime=new AppRuntime(this);journal=new JobJournal(this);power=new RuntimePower(this,"runtime");
         active=true;
         NotificationManager manager=getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel("runtime","Local development runtime",NotificationManager.IMPORTANCE_LOW));
+        ChatNotifications.recover(this);
         Notification notification=new Notification.Builder(this,"runtime").setSmallIcon(android.R.drawable.stat_notify_sync).setContentTitle("Workbench runtime").setContentText("Running on this phone").setOngoing(true).setContentIntent(PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT)).build();
         if(Build.VERSION.SDK_INT>=34)startForeground(1,notification,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);else startForeground(1,notification);
         try{journal.recover();}catch(Exception failure){prefs.edit().putString("lastError","Could not recover saved command artifacts: "+failure.getMessage()).commit();AppLog.event("runtime_recovery_failed");}
@@ -52,7 +54,7 @@ public final class RuntimeService extends Service {
         String id=intent.getStringExtra("id"),command=intent.getStringExtra("command"),directory=intent.getStringExtra("directory"),input=intent.getStringExtra("input");
         if(id==null||(!"install".equals(action)&&!"command".equals(action))){stopIfIdle();return START_NOT_STICKY;}
         jobs++;power.acquire();
-        worker.execute(()->execute(id,command,directory,input,"install".equals(action)));
+        ("run".equals(intent.getStringExtra("lane"))?runWorker:worker).execute(()->execute(id,command,directory,input,"install".equals(action)));
         return START_NOT_STICKY;
     }
     private void step(String value){prefs.edit().putString("runtimeStep",value).apply();}
@@ -63,7 +65,7 @@ public final class RuntimeService extends Service {
             if(!journal.running(id)){broadcastResult();return;}
             JSONObject job=journal.info(id);
             if("chat".equals(job.optString("kind")))chat=new ChatStore(prefs,directory,id,this::broadcastResult);
-            runtime.prepare();
+            synchronized(AppRuntime.class){runtime.prepare();}
             Result result;
             if(install){
                 prefs.edit().putString("runtimeState","installing").apply();
@@ -72,7 +74,7 @@ public final class RuntimeService extends Service {
                     Result image=run(id,runtime.nativeCommand("install","docker.io/library/debian:trixie-slim","--override-alias",AppRuntime.DISTRO),true,null);
                     if(image.exit!=0)throw new IOException("Debian installation failed (exit "+image.exit+")\n"+image.output+image.error);
                 }
-                runtime.prepare();step("Installing Git, Python, certificates and SSH…");
+                synchronized(AppRuntime.class){runtime.prepare();}step("Installing Git, Python, certificates and SSH…");
                 result=run(id,runtime.shell("/root",AppRuntime.BASE_INSTALL),true,null);
                 if(result.exit!=0||!runtime.ready())throw new IOException("Runtime setup failed (exit "+result.exit+")\n"+result.output+result.error);
                 prefs.edit().putString("runtimeState","ready").putString("runtimeStep","Private Debian runtime ready").apply();
@@ -94,17 +96,19 @@ public final class RuntimeService extends Service {
         journal.finish(id,result.exit,result.truncated,failure);
         JSONObject job=journal.info(id);
         AppLog.job("job_callback",job.optString("kind"),id,result.exit);
+        if("chat".equals(job.optString("kind")))try{ChatNotifications.completed(this,id);}catch(RuntimeException notifyFailure){AppLog.failure("chat_notification_failed",notifyFailure);}
         main.removeCallbacks(outputUpdate);broadcastResult();
     }
     private void broadcastResult(){sendBroadcast(new Intent("dev.pocket.workbench.RESULT").setPackage(getPackageName()));}
     private Result runChat(String id,String project,String engine,String input,ChatStore chat)throws Exception{
         java.util.concurrent.ScheduledFuture<?> updates=chatUpdates.scheduleAtFixedRate(chat::flush,100,100,java.util.concurrent.TimeUnit.MILLISECONDS);
+        java.util.concurrent.ScheduledFuture<?> live=chatUpdates.scheduleAtFixedRate(()->ChatNotifications.progress(this,id,project,engine,chat),0,1,java.util.concurrent.TimeUnit.SECONDS);
         try(JobJournal.Writer output=journal.stream(id,false);JobJournal.Writer errors=journal.stream(id,true)){
             String request=new JSONObject(input).put("id",id).toString();
             int exit=NativeAgentSession.submit(this,project,engine,request,chat,output,errors);
             if(errors.truncated())throw new IOException("Chat error output exceeded the capture limit.");
             return new Result(exit,"",exit==0?"":errors.text(),output.truncated()||errors.truncated());
-        }finally{updates.cancel(false);}
+        }finally{updates.cancel(false);live.cancel(false);}
     }
     private Result run(String id,ProcessBuilder builder,boolean progress,String input)throws Exception{
         Process process=builder.start();
@@ -149,6 +153,6 @@ public final class RuntimeService extends Service {
             if(NativeAgentSession.residentCount()==0&&stopSelfResult(lastStartId))stopForeground(STOP_FOREGROUND_REMOVE);
         }
     }
-    @Override public void onDestroy(){active=false;power.release();main.removeCallbacks(outputUpdate);worker.shutdown();chatUpdates.shutdown();AppLog.event("runtime_service_stop");super.onDestroy();}
+    @Override public void onDestroy(){active=false;power.release();main.removeCallbacks(outputUpdate);worker.shutdown();runWorker.shutdown();chatUpdates.shutdown();AppLog.event("runtime_service_stop");super.onDestroy();}
     @Override public IBinder onBind(Intent intent){return null;}
 }

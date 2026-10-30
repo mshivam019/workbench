@@ -47,7 +47,7 @@ final class AppRuntime {
                 copyAsset("tools.py",new File(rootfs,"root/.local/share/workbench/tools.py"));
                 copyAsset("tailscale.py",new File(rootfs,"root/.local/share/workbench/tailscale.py"));
                 copyAsset("ssh.py",new File(rootfs,"root/.local/share/workbench/ssh.py"));
-                for(String name:new String[]{"providers.py","occ-provider.mjs","opencode_runtime.py","opencode_provider.py","opencode_chat.py","codex_runtime.py","claude_runtime.py","gemini_provider.py","chat_terminal.py","session_sync.py","cli_sessions.py","antigravity_sessions.py","chat_attachments.py","omp_worker.py","agy_worker.py"})
+                for(String name:new String[]{"providers.py","occ-provider.mjs","opencode_runtime.py","opencode_provider.py","opencode_chat.py","codex_runtime.py","claude_runtime.py","gemini_provider.py","chat_terminal.py","session_sync.py","cli_sessions.py","antigravity_sessions.py","chat_attachments.py","omp_worker.py","agy_worker.py","devtools.py"})
                     copyAsset(name,new File(rootfs,"root/.local/share/workbench/"+name));
                 for(String name:new String[]{"package.json","pnpm-lock.yaml","toolchain.mjs","toolchain.json","install_bun.py","smoke-lsp.mjs","smoke-bun.mjs"})
                     copyAsset("tooling/"+name,new File(rootfs,"root/.local/share/workbench/tooling/"+name));

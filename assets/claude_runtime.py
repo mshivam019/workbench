@@ -165,6 +165,10 @@ def catalog(request, env):
     data = response.get("response")
     if not isinstance(data, dict):
         raise SafeError("Claude Code returned an unsupported initialization response.")
+    return _catalog_result(data, env)
+
+
+def _catalog_result(data, env):
     _check_account(data, env)
     models = _catalog_rows(data)
     return {"ok": True, "engine": "claude", "providers": [
@@ -359,6 +363,7 @@ class Session:
                     if not isinstance(initialized, dict):
                         raise SafeError("Claude Code returned an unsupported initialization response.")
                     _check_account(initialized, self.env)
+                    self.initialized = initialized
                     selected = next((row for row in _catalog_rows(initialized) if row["id"] == self.native_model), None)
                     if selected is None:
                         raise SafeError("The selected model is not in Claude Code's native catalog. Refresh Models; no prompt was sent and no fallback was used.")
@@ -382,6 +387,10 @@ class Session:
 
     def __exit__(self, *_):
         self.close()
+
+    def catalog(self):
+        """Claude Code reports its catalog at initialization; reuse this session's copy."""
+        return _catalog_result(self.initialized, self.env)
 
     def close(self):
         if self.closed:

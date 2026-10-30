@@ -1,0 +1,4 @@
+<resources>
+    <string name="shortcut_terminal">Terminal</string>
+    <string name="shortcut_terminal_long">Debian shell</string>
+</resources>

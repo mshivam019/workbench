@@ -51,10 +51,19 @@ final class CatalogLoader {
         if (wanted.isEmpty()) return;
         RUNNER.execute(() -> {
             AppLog.event("catalog_load_start");
-            JSONObject all = new JSONObject();
-            try { all = run(app, new JSONObject().put("op", "catalogs").put("engines", new JSONArray(wanted)).put("project", MainActivity.HOME)); }
-            catch (Exception ignored) { /* each CLI below records a failed attempt */ }
-            JSONObject catalogs = all.optJSONObject("catalogs");
+            JSONObject catalogs = new JSONObject();
+            List<String> fresh = new ArrayList<>();
+            // An open chat already has the CLI running: ask it instead of starting the CLI again.
+            for (String engine : wanted) {
+                JSONObject resident = NativeAgentSession.catalog(engine);
+                try { if (resident != null && resident.optBoolean("ok")) { catalogs.put(engine, resident); AppLog.event("catalog_from_resident_chat"); continue; } }
+                catch (JSONException ignored) {}
+                fresh.add(engine);
+            }
+            if (!fresh.isEmpty()) try {
+                JSONObject loaded = run(app, new JSONObject().put("op", "catalogs").put("engines", new JSONArray(fresh)).put("project", MainActivity.HOME)).optJSONObject("catalogs");
+                if (loaded != null) for (String engine : fresh) if (loaded.has(engine)) catalogs.put(engine, loaded.getJSONObject(engine));
+            } catch (Exception ignored) { /* each CLI below records a failed attempt */ }
             SharedPreferences.Editor edit = prefs(app).edit();
             for (String engine : wanted) {
                 JSONObject result = catalogs == null ? null : catalogs.optJSONObject(engine);

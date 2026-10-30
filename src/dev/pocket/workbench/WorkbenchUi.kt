@@ -55,7 +55,7 @@ object WorkbenchUi {
         }
     }
 
-    private fun appColors(context:Context,dark:Boolean):ColorScheme {
+    internal fun appColors(context:Context,dark:Boolean):ColorScheme {
         val system=if(Build.VERSION.SDK_INT>=31) {
             if(dark)dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         } else if(dark)darkColorScheme(primary=Color(0xff82b1ff)) else lightColorScheme()
@@ -165,8 +165,8 @@ object WorkbenchUi {
             else when(tab) {
                 "Chat" -> ChatUi.Screen(a,busy){utility="tools"}
                 "Files" -> Files(a,project,busy)
-                "Changes" -> Changes(a,project,changes,busy) {publish=true}
-                else -> Run(a,busy)
+                "Changes" -> ChangesUi.Screen(a,project,changes,busy) {publish=true}
+                else -> LocalDev.Run(a)
             }
         } }
         if(newProject) NewProject(a,busy) {newProject=false}
@@ -314,6 +314,8 @@ object WorkbenchUi {
         var query by rememberSaveable(project) { mutableStateOf("") }
         var sent by remember(project) { mutableStateOf<String?>(null) }
         var viewing by rememberSaveable(project) { mutableStateOf(false) }
+        // Run's test summary opens failing files here.
+        LaunchedEffect(project) { if(a.prefs.getBoolean(LocalDev.OPEN_FILE,false)){a.prefs.edit().remove(LocalDev.OPEN_FILE).apply();viewing=true} }
         var newFile by remember { mutableStateOf(false) }
         var creating by rememberSaveable(project) { mutableStateOf(false) }
         val file=obj(a.stored("workspace:file"))
@@ -541,92 +543,6 @@ object WorkbenchUi {
                 }){Text(if(uri!=null)"Open link" else "Close")}},
                 dismissButton={if(uri!=null)TextButton(onClick={pendingLink=null}){Text("Cancel")}}
             )
-        }
-    }
-
-    @Composable private fun Changes(a:MainActivity,project:String,state:JSONObject,busy:Boolean,publish:()->Unit) {
-        var selected by rememberSaveable(project) {mutableStateOf(false)}
-        var commit by remember {mutableStateOf(false)}
-        var message by rememberSaveable(project) {mutableStateOf(a.stored("commitDraft"))}
-        val staged=state.objects("staged");val unstaged=state.objects("unstaged")
-        val diff=obj(a.stored("workspace:diff"))
-        BackHandler(selected){selected=false}
-        Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
-                Text(if(selected)diff.optString("path","Opening diff…") else "Source control",Modifier.weight(1f).padding(8.dp),maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.titleMedium)
-                Loading.BarAction(busy) { IconButton(onClick={a.workspace("changes",JSONObject())}){Icon(Icons.Default.Refresh,"Refresh changes")} }
-            }
-            if(selected) {
-                Row(Modifier.padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically) {
-                    val isStaged=diff.optBoolean("staged")
-                    Text(if(isStaged)"Staged diff" else "Working tree diff",Modifier.weight(1f),style=MaterialTheme.typography.labelLarge)
-                    FilledTonalButton(onClick={val rows=if(isStaged)staged else unstaged;val row=rows.firstOrNull {it.optString("path")==diff.optString("path")};if(row!=null){a.workspace(if(isStaged)"unstage" else "stage",request("paths" to row.getJSONArray("paths")));selected=false}},enabled=!busy&&diff.has("path")){Text(if(isStaged)"Unstage file" else "Stage file")}
-                }
-                DiffPreview(diff.optString("diff"),Modifier.weight(1f))
-            } else {
-                GitActionsUi.Actions(a, project, state, busy)
-                LazyColumn(Modifier.weight(1f),contentPadding=PaddingValues(bottom=12.dp)) {
-                    listOf("Staged" to staged,"Changes" to unstaged).forEach { (title,rows) ->
-                        item {Surface(color=MaterialTheme.colorScheme.surfaceContainer) {Row(Modifier.fillMaxWidth().padding(start=16.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically){Text("$title · ${rows.size}",Modifier.weight(1f),style=MaterialTheme.typography.labelLarge);TextButton(onClick={a.workspace(if(title=="Staged")"unstage" else "stage",request("paths" to JSONArray(rows.flatMap {r->val ps=r.getJSONArray("paths");(0 until ps.length()).map {ps.getString(it)}}.distinct())))},enabled=rows.isNotEmpty()&&!busy){Text(if(title=="Staged")"Unstage all" else "Stage all")}}}}
-                        items(rows,key={title+it.getString("path")}) { row ->
-                            ListItem(headlineContent={Text(row.getString("path"),maxLines=2)},supportingContent={Text(row.getString("status"),fontFamily=FontFamily.Monospace)},leadingContent={Icon(Icons.Default.Description,null)},trailingContent={IconButton(onClick={a.workspace(if(title=="Staged")"unstage" else "stage",request("paths" to row.getJSONArray("paths")))},enabled=!busy){Icon(if(title=="Staged")Icons.Default.RemoveCircleOutline else Icons.Default.AddCircleOutline,if(title=="Staged")"Unstage ${row.getString("path")}" else "Stage ${row.getString("path")}")}},modifier=Modifier.clickable(enabled=!busy){selected=true;a.save("workspace:diff","");a.workspace("diff",request("path" to row.getString("path"),"paths" to row.getJSONArray("paths"),"staged" to (title=="Staged")))})
-                        }
-                    }
-                    if(staged.isEmpty()&&unstaged.isEmpty()&&state.has("branch")) item {Text("Working tree clean",Modifier.padding(24.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)}
-                }
-                Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    Button(onClick={commit=true},enabled=staged.isNotEmpty()&&!busy,modifier=Modifier.weight(1f)){Icon(Icons.Default.Check,null);Text("Commit · ${staged.size}")}
-                    FilledTonalButton(onClick={if(state.optJSONArray("remotes")?.length()==0)publish() else a.message("Push sends committed history to origin. Use the Commands menu only after reviewing the destination in the terminal.")},enabled=!busy){Text(if(state.optJSONArray("remotes")?.length()==0)"Publish" else "Remote")}
-                }
-            }
-        }
-        if(commit) AlertDialog(onDismissRequest={commit=false},title={Text("Commit ${staged.size} ${if(staged.size==1)"file" else "files"}")},text={OutlinedTextField(message,{message=it;a.save("commitDraft",it)},label={Text("Message")},minLines=2)},dismissButton={TextButton(onClick={commit=false}){Text("Cancel")}},confirmButton={Button(onClick={a.workspace("commit",request("message" to message));commit=false},enabled=message.isNotBlank()&&!busy){Text("Commit")}})
-    }
-
-    @Composable private fun DiffPreview(diff:String,modifier:Modifier) {
-        val rows=remember(diff){DiffLines.parse(diff)}
-        val dark=isSystemInDarkTheme()
-        val addedBackground=if(dark)Color(0xff173b24) else Color(0xffdafbe1)
-        val removedBackground=if(dark)Color(0xff4b2027) else Color(0xffffebe9)
-        val addedForeground=if(dark)Color(0xffaff5b4) else Color(0xff116329)
-        val removedForeground=if(dark)Color(0xffffdcd7) else Color(0xff82071e)
-        key(diff) {
-            LazyColumn(modifier.fillMaxWidth(),contentPadding=PaddingValues(vertical=8.dp)) {
-                if(rows.isEmpty())item {Text("No textual changes.",Modifier.padding(16.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)}
-                items(rows){row->
-                    val hunk=row.kind==DiffLines.Kind.HUNK
-                    val added=row.kind==DiffLines.Kind.ADD
-                    val removed=row.kind==DiffLines.Kind.REMOVE
-                    val background=when{added->addedBackground;removed->removedBackground;hunk->MaterialTheme.colorScheme.surfaceContainerHigh;else->Color.Transparent}
-                    val foreground=when{added->addedForeground;removed->removedForeground;hunk->MaterialTheme.colorScheme.primary;else->MaterialTheme.colorScheme.onSurface}
-                    SelectionContainer {
-                        Row(Modifier.fillMaxWidth().background(background).padding(horizontal=8.dp,vertical=3.dp),verticalAlignment=Alignment.Top) {
-                            if(!hunk) {
-                                Text(if(row.oldNo>0)row.oldNo.toString() else "",Modifier.widthIn(min=32.dp).padding(end=6.dp),fontFamily=FontFamily.Monospace,fontSize=12.sp,color=foreground)
-                                Text(if(row.newNo>0)row.newNo.toString() else "",Modifier.widthIn(min=32.dp).padding(end=6.dp),fontFamily=FontFamily.Monospace,fontSize=12.sp,color=foreground)
-                                Text(when{added->"+";removed->"−";else->" "},Modifier.width(16.dp),fontFamily=FontFamily.Monospace,fontSize=13.sp,color=foreground)
-                            }
-                            Text(row.text,Modifier.weight(1f),fontFamily=FontFamily.Monospace,fontSize=13.sp,color=foreground,softWrap=true)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    @Composable private fun Run(a:MainActivity,busy:Boolean) {
-        var command by rememberSaveable(a.project()) {mutableStateOf(a.stored("command"))}
-        Column(Modifier.fillMaxSize().padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            LocalDev.Shortcuts(a,a.project(),busy) {script->command=script;a.save("command",script);a.execute("run",script,a.project(),null)}
-            OutlinedTextField(command,{command=it;a.save("command",it)},Modifier.fillMaxWidth(),label={Text("Shell command")},minLines=2,maxLines=5,
-                trailingIcon={if(command.isNotEmpty())IconButton(onClick={command="";a.save("command","")}){Icon(Icons.Default.Close,"Clear command")}})
-            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                Button(onClick={a.execute("run",command,a.project(),null)},enabled=command.isNotBlank()&&!busy){Icon(Icons.Default.PlayArrow,null);Text("Run command")}
-                if(busy) Loading.Spinner()
-            }
-            LocalDev.Ports(a)
-            val output=a.stored("run")
-            SelectionContainer(Modifier.weight(1f).verticalScroll(rememberScrollState()).fillMaxWidth()) {Text(output,fontFamily=FontFamily.Monospace,fontSize=12.sp)}
         }
     }
 

@@ -207,8 +207,12 @@ def _models(server):
 def catalog(request, env=None):
     project = _project(request.get("project"))
     with _Server(project, _environment(env)) as server:
-        account = server.request("account/read", {"refreshToken": False})
-        models, default = _models(server)
+        return _catalog_result(server)
+
+
+def _catalog_result(server):
+    account = server.request("account/read", {"refreshToken": False})
+    models, default = _models(server)
     configured = isinstance(account.get("account"), dict)
     needs_login = bool(account.get("requiresOpenaiAuth")) and not configured
     return {"ok": True, "engine": "codex", "providers": [
@@ -317,6 +321,12 @@ class Session:
     @property
     def pid(self):
         return self.server.process.pid if self.server is not None and not self.closed else None
+
+    def catalog(self):
+        """The catalog from this session's already-running app-server."""
+        if self.closed or self.server is None:
+            raise SafeError("The Codex session is closed.")
+        return _catalog_result(self.server)
 
     def close(self):
         if self.closed:

@@ -10,6 +10,7 @@ import subprocess
 import sys
 import stat
 import tempfile
+import time
 import uuid
 from contextlib import contextmanager
 
@@ -53,8 +54,240 @@ def changes(root):
             staged.append(row)
         if code[1] != " ":
             unstaged.append(row)
-    branch = text(["git", "symbolic-ref", "--short", "-q", "HEAD"], root, (0, 1)) or text(["git", "rev-parse", "--short", "HEAD"], root)
-    return {"staged": staged, "unstaged": unstaged, "branch": branch, "remotes": text(["git", "remote"], root).splitlines()}
+    branch = text(["git", "symbolic-ref", "--short", "-q", "HEAD"], root, (0, 1))
+    remotes = text(["git", "remote"], root).splitlines()
+    return {"staged": staged, "unstaged": unstaged, "branch": branch or text(["git", "rev-parse", "--short", "HEAD"], root),
+            "detached": not branch, "remotes": remotes, **remote_state(root, branch, remotes)}
+
+
+def parse_ahead_behind(output):
+    """`git rev-list --left-right --count @{upstream}...HEAD` prints "<behind> <ahead>"."""
+    parts = output.split()
+    if len(parts) != 2 or not all(part.isdigit() for part in parts):
+        raise ValueError("Unexpected ahead/behind count: " + output.strip())
+    return {"behind": int(parts[0]), "ahead": int(parts[1])}
+
+
+def remote_state(root, branch, remotes):
+    """Local tracking refs only; a refresh never contacts the remote."""
+    state = {"upstream": "", "upstreamGone": False, "ahead": 0, "behind": 0, "remote": "", "remoteUrl": "", "remoteBranch": branch, "defaultBranch": ""}
+    if branch:
+        line = text(["git", "for-each-ref", "--format=%(upstream:short)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream:track)", "refs/heads/" + branch], root)
+        upstream, remote, remote_ref, track = (line.split("\0") + [""] * 4)[:4]
+        if upstream and remote in remotes:
+            state.update(upstream=upstream, remote=remote, remoteBranch=remote_ref.removeprefix("refs/heads/") or branch)
+            if track == "[gone]":
+                state["upstreamGone"] = True
+            else:
+                state.update(parse_ahead_behind(text(["git", "rev-list", "--left-right", "--count", "@{upstream}...HEAD"], root)))
+    if not state["remote"]:
+        state["remote"] = "origin" if "origin" in remotes else remotes[0] if len(remotes) == 1 else ""
+    if state["remote"]:
+        state["remoteUrl"] = redact_url(text(["git", "remote", "get-url", "--push", "--", state["remote"]], root, (0, 2, 128)))
+        head = text(["git", "symbolic-ref", "--short", "-q", "refs/remotes/" + state["remote"] + "/HEAD"], root, (0, 1, 128))
+        state["defaultBranch"] = head.removeprefix(state["remote"] + "/") if head.startswith(state["remote"] + "/") else ""
+    return state
+
+
+def redact_url(url):
+    """Show where a push goes without echoing tokens embedded in the remote URL."""
+    match = re.match(r"([A-Za-z][A-Za-z0-9+.-]*://)([^/@]*)@(.*)", url, re.S)
+    if not match:
+        return url
+    scheme, userinfo, rest = match.groups()
+    if scheme.lower().startswith("http"):
+        userinfo = "***"
+    elif ":" in userinfo:
+        userinfo = userinfo.split(":", 1)[0] + ":***"
+    return scheme + userinfo + "@" + rest
+
+
+NETWORK_ENV = {"GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "/bin/false", "SSH_ASKPASS": "/bin/false", "GCM_INTERACTIVE": "never"}
+
+
+def git_network(root, args):
+    """Non-interactive fetch/push. GitHub HTTPS falls back to GitHub CLI's credential helper after configured helpers."""
+    helper = ["-c", "credential.https://github.com.helper=!gh auth git-credential"] if shutil.which("gh") else []
+    return run(["git", *helper, *args], root, env=dict(os.environ, **NETWORK_ENV)).decode(errors="replace").strip()
+
+
+def git_remote(root, request):
+    state = changes(root)
+    if state["detached"]:
+        raise ValueError("Switch to a branch before fetching or pushing.")
+    if not state["remote"]:
+        raise ValueError("No remote to use. With several remotes and no upstream, use the terminal.")
+    if request["op"] == "fetch":
+        git_network(root, ["fetch", "--no-recurse-submodules", "--", state["remote"]])
+        return {"output": "Fetched " + state["remote"] + ".", "changes": changes(root)}
+    # The user confirmed one destination; never push elsewhere if the branch, remote or URL changed since.
+    confirmed = tuple(request.get(key) for key in ("remote", "remoteUrl", "branch", "remoteBranch"))
+    if confirmed != (state["remote"], state["remoteUrl"], state["branch"], state["remoteBranch"]):
+        raise ValueError("The push destination changed. Review it again; nothing was pushed.")
+    set_upstream = not state["upstream"] or state["upstreamGone"]
+    refspec = "HEAD:refs/heads/" + git_ref_name(state["remoteBranch"], "branch")
+    git_network(root, ["push", *(["--set-upstream"] if set_upstream else []), "--", state["remote"], refspec])
+    return {"output": "Pushed " + state["branch"] + " to " + state["remote"] + "/" + state["remoteBranch"] + ".", "changes": changes(root)}
+
+
+def gh(root, args, input=None):
+    env = dict(os.environ, GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1", NO_COLOR="1", **NETWORK_ENV)
+    try:
+        return subprocess.run(["gh", *args], cwd=root, input=input, capture_output=True, timeout=45, env=env)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def check_summary(rollup):
+    summary = {"passed": 0, "failed": 0, "pending": 0}
+    for item in rollup if isinstance(rollup, list) else []:
+        if not isinstance(item, dict):
+            continue
+        result = (item.get("conclusion") or item.get("state") or "").upper()
+        if item.get("status") and item["status"].upper() != "COMPLETED" or result in ("", "PENDING", "EXPECTED", "QUEUED", "IN_PROGRESS"):
+            summary["pending"] += 1
+        elif result in ("SUCCESS", "NEUTRAL", "SKIPPED"):
+            summary["passed"] += 1
+        else:
+            summary["failed"] += 1
+    return summary
+
+
+def pr_status(root):
+    branch = text(["git", "symbolic-ref", "--short", "-q", "HEAD"], root, (0, 1))
+    result = {"branch": branch, "at": time.time(), "state": "unavailable", "message": "", "pr": None}
+    if not branch:
+        return {**result, "message": "Switch to a branch."}
+    if not shutil.which("gh"):
+        return {**result, "message": "Install GitHub CLI in Tools."}
+    auth = gh(root, ["auth", "status", "--hostname", "github.com"])
+    if auth is None or auth.returncode:
+        return {**result, "state": "signed-out", "message": GITHUB_AUTH_HELP}
+    view = gh(root, ["pr", "view", "--json", "number,title,state,url,statusCheckRollup"])
+    if view is None:
+        return {**result, "message": "GitHub could not be reached."}
+    if view.returncode:
+        # gh's diagnostics can echo remote URLs; report only the recognized case.
+        if b"no pull requests found" in view.stderr.lower() or b"no open pull requests" in view.stderr.lower():
+            subject = text(["git", "log", "-1", "--format=%s"], root, (0, 128))
+            return {**result, "state": "none", "suggestedTitle": subject}
+        return {**result, "message": "Pull request status is unavailable for this repository."}
+    try:
+        data = json.loads(view.stdout)
+        pr = {"number": int(data["number"]), "title": str(data["title"]), "state": str(data["state"]), "url": str(data["url"]),
+              "checks": check_summary(data.get("statusCheckRollup"))}
+    except (ValueError, KeyError, TypeError):
+        return {**result, "message": "GitHub returned an unreadable pull request."}
+    return {**result, "state": "open" if pr["state"] == "OPEN" else pr["state"].lower(), "pr": pr}
+
+
+def pr_create(root, request):
+    title, body = request.get("title"), request.get("body", "")
+    if not isinstance(title, str) or not title.strip() or len(title) > 256 or any(ord(c) < 32 or ord(c) == 127 for c in title):
+        raise ValueError("Enter a one-line pull request title.")
+    if not isinstance(body, str) or len(body) > 65536 or "\0" in body:
+        raise ValueError("The description must be text up to 64 KiB.")
+    state = changes(root)
+    if state["detached"]:
+        raise ValueError("Switch to a branch before creating a pull request.")
+    if not state["upstream"] or state["upstreamGone"] or state["ahead"]:
+        raise ValueError("Push this branch before creating a pull request.")
+    if not shutil.which("gh"):
+        raise ValueError("Install GitHub CLI in Tools.")
+    repo = gh(root, ["repo", "view", "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"])
+    base = repo.stdout.decode(errors="replace").strip() if repo is not None and not repo.returncode else ""
+    if not base:
+        raise RuntimeError("GitHub did not report this repository's default branch. " + GITHUB_AUTH_HELP)
+    if state["remoteBranch"] == base:
+        raise ValueError("This is the default branch. Create a branch for the pull request.")
+    created = gh(root, ["pr", "create", "--base=" + base, "--head=" + state["remoteBranch"], "--title=" + title.strip(), "--body-file", "-"], body.encode())
+    if created is None:
+        raise RuntimeError("GitHub could not be reached. No pull request was created.")
+    if created.returncode:
+        detail = created.stderr.decode(errors="replace").lower()
+        if "already exists" in detail:
+            raise ValueError("A pull request already exists for this branch.")
+        if "no commits between" in detail:
+            raise ValueError("This branch has no commits that are not already on " + base + ".")
+        raise RuntimeError("GitHub did not create the pull request. " + GITHUB_AUTH_HELP)
+    url = created.stdout.decode(errors="replace").strip().splitlines()
+    return {**pr_status(root), "output": "Created pull request " + (url[-1] if url else "") + "."}
+
+
+def diff_command(root, name, staged):
+    """Canonical bytes for both display and hunk patches, independent of prefix/textconv configuration."""
+    return run(["git", "diff", "--no-ext-diff", "--no-color", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/",
+                *(["--cached"] if staged else []), "--", name], root)
+
+
+def split_hunks(diff):
+    """(header, hunks) for a plain one-file modification; hunks is empty when partial staging is unsafe."""
+    parts = diff.split(b"\n")
+    lines = [line + b"\n" for line in parts[:-1]] + ([parts[-1]] if parts[-1] else [])
+    start = next((n for n, line in enumerate(lines) if line.startswith(b"@@ -")), len(lines))
+    header, hunks = lines[:start], []
+    # Renames, mode changes, creations, deletions, binaries and conflicts carry meaning outside any one hunk.
+    expected = (b"diff --git ", b"index ", b"--- ", b"+++ ")
+    if start == len(lines) or len(header) != 4 or not all(line.startswith(prefix) for line, prefix in zip(header, expected)):
+        return header, []
+    for line in lines[start:]:
+        if line.startswith(b"@@ -"):
+            hunks.append([])
+        hunks[-1].append(line)
+    return header, [b"".join(hunk) for hunk in hunks]
+
+
+def hunk_ids(diff):
+    return [hashlib.sha256(hunk).hexdigest() for hunk in split_hunks(diff)[1]]
+
+
+def apply_hunk(root, request):
+    name, staged, index, ident = request.get("path"), request["op"] == "unstage-hunk", request.get("hunk"), request.get("id")
+    if not isinstance(name, str) or type(index) is not int or not isinstance(ident, str):
+        raise ValueError("Select a hunk in the diff.")
+    relative(root, name)
+    if subprocess.run(["git", "ls-files", "--error-unmatch", "--", name], cwd=root, capture_output=True).returncode:
+        raise ValueError("Stage new files as a whole.")
+    header, hunks = split_hunks(diff_command(root, name, staged))
+    if not 0 <= index < len(hunks) or hashlib.sha256(hunks[index]).hexdigest() != ident:
+        raise ValueError("This diff is out of date. Reload it and try again; nothing was " + ("unstaged." if staged else "staged."))
+    try:
+        run(["git", "apply", "--cached", "--whitespace=nowarn", *(["--reverse"] if staged else []), "-"], root, input=b"".join(header) + hunks[index])
+    except RuntimeError:
+        raise ValueError("This hunk no longer applies to the index. Reload the diff and try again.") from None
+    return {"changes": changes(root), "fileDiff": file_diff(root, {"path": name, "staged": staged})}
+
+
+def file_diff(root, request):
+    name = request["path"]
+    paths = request.get("paths", [name])
+    if not isinstance(paths, list) or not paths or name not in paths:
+        raise ValueError("Select the changed file and both rename paths.")
+    for endpoint in paths:
+        relative(root, endpoint)
+    path = relative(root, name)
+    staged = bool(request.get("staged"))
+    tracked = subprocess.run(["git", "ls-files", "--error-unmatch", "--", name], cwd=root, capture_output=True).returncode == 0
+    ids = []
+    if not staged and not tracked and path.is_file():
+        diff = run(["git", "diff", "--no-index", "--no-ext-diff", "--no-color", "--", "/dev/null", str(path)], root, (0, 1))
+    elif len(paths) == 1:
+        diff = diff_command(root, name, staged)
+        ids = hunk_ids(diff)
+    else:
+        diff = run(["git", "diff", "--no-ext-diff", "--no-color", *(["--cached"] if staged else []), "--", *paths], root)
+        if b"\n@@" not in diff and b"similarity index 100%\n" in diff and b"rename from " in diff:
+            # A pure rename has identical text on both sides, not additions/removals.
+            baseline = name if staged else next(endpoint for endpoint in paths if endpoint != name)
+            content = run(["git", "show", ":" + baseline], root)
+            if content and b"\0" not in content:
+                lines = content.split(b"\n")
+                if not lines[-1]:
+                    lines.pop()
+                count = str(len(lines)).encode()
+                diff += b"@@ -1," + count + b" +1," + count + b" @@\n"
+                diff += b"".join(b" " + line + b"\n" for line in lines)
+    return {"path": name, "paths": paths, "diff": diff.decode(errors="replace"), "staged": staged, "hunkIds": ids, "at": time.time()}
 
 
 def git_ref_name(value, kind):
@@ -167,6 +400,14 @@ def editor_bytes(descriptor):
 
 def file_result(name, data, **extra):
     return {"path": name, "content": data.decode("utf-8"), "revision": hashlib.sha256(data).hexdigest(), **extra}
+
+
+def well_formed_project_path(value):
+    """Absolute plain spelling. Relative or JSON-escaped text (\\/root\\/...) would otherwise resolve under the cwd."""
+    if not isinstance(value, str) or not value.startswith("/") or "\\" in value or any(ord(c) < 32 or ord(c) == 127 for c in value):
+        return False
+    parts = value.rstrip("/")[1:].split("/")
+    return value.rstrip("/") != "" and all(part not in ("", ".", "..") for part in parts)
 
 
 def require_project_directory(path):
@@ -312,16 +553,19 @@ def main(request):
         projects = []
         if shutil.which("zoxide"):
             for name in text(["zoxide", "query", "--list"], accepted=(0, 1)).splitlines():
+                # A relative or escaped entry would otherwise resolve against this helper's cwd.
+                if not well_formed_project_path(name):
+                    continue
                 try:
                     root = str(repository(name))
-                    if root not in projects:
+                    if well_formed_project_path(root) and root not in projects:
                         projects.append(root)
                 except (RuntimeError, OSError):
                     pass
         for path, dirs, files in os.walk(home / "GitHub"):
             if ".git" in dirs or ".git" in files:
                 root = str(Path(path).resolve())
-                if root not in projects:
+                if well_formed_project_path(root) and root not in projects:
                     projects.append(root)
                 dirs[:] = []
             elif len(Path(path).relative_to(home / "GitHub").parts) >= 4:
@@ -330,6 +574,8 @@ def main(request):
                 dirs[:] = sorted(d for d in dirs if d not in ("node_modules", ".pnpm", ".git") and not d.startswith(".workbench-clone-"))
         return projects
     if op in ("open", "create", "init"):
+        if not well_formed_project_path(request.get("path")):
+            raise ValueError("Choose an absolute folder path without backslashes.")
         path = Path(request["path"]).expanduser().resolve()
         require_project_directory(path)
         if op == "create":
@@ -395,31 +641,16 @@ def main(request):
         else:
             run(["git", "rm", "--cached", "--force", "--ignore-unmatch", "--", *paths], root)
         return changes(root)
+    if op in ("stage-hunk", "unstage-hunk"):
+        return apply_hunk(root, request)
     if op == "diff":
-        name = request["path"]
-        paths = request.get("paths", [name])
-        if not isinstance(paths, list) or not paths or name not in paths:
-            raise ValueError("Select the changed file and both rename paths.")
-        for endpoint in paths:
-            relative(root, endpoint)
-        path = relative(root, name)
-        tracked = subprocess.run(["git", "ls-files", "--error-unmatch", "--", name], cwd=root, capture_output=True).returncode == 0
-        if not request.get("staged") and not tracked and path.is_file():
-            diff = run(["git", "diff", "--no-index", "--no-ext-diff", "--no-color", "--", "/dev/null", str(path)], root, (0, 1))
-        else:
-            diff = run(["git", "diff", "--no-ext-diff", "--no-color", *( ["--cached"] if request.get("staged") else []), "--", *paths], root)
-            if len(paths) == 2 and b"\n@@" not in diff and b"similarity index 100%\n" in diff and b"rename from " in diff:
-                # A pure rename has identical text on both sides, not additions/removals.
-                baseline = name if request.get("staged") else next(endpoint for endpoint in paths if endpoint != name)
-                content = run(["git", "show", ":" + baseline], root)
-                if content and b"\0" not in content:
-                    lines = content.split(b"\n")
-                    if not lines[-1]:
-                        lines.pop()
-                    count = str(len(lines)).encode()
-                    diff += b"@@ -1," + count + b" +1," + count + b" @@\n"
-                    diff += b"".join(b" " + line + b"\n" for line in lines)
-        return {"path": name, "diff": diff.decode(errors="replace"), "staged": request.get("staged", False)}
+        return file_diff(root, request)
+    if op in ("fetch", "push"):
+        return git_remote(root, request)
+    if op == "pr-status":
+        return pr_status(root)
+    if op == "pr-create":
+        return pr_create(root, request)
     if op == "files":
         query = request.get("query", "")
         if query:
@@ -498,8 +729,6 @@ def main(request):
         # A failed/ambiguous creation is never retried. A push failure leaves origin visible for inspection.
         pushed = text(["git", "push", "--set-upstream", "origin", "HEAD"], root)
         return {"output": created + "\n" + pushed, "changes": changes(root)}
-    if op == "push":
-        return {"output": text(["git", "push", "--set-upstream", "origin", "HEAD"], root), "changes": changes(root)}
     raise ValueError("Unknown workspace operation: " + op)
 
 

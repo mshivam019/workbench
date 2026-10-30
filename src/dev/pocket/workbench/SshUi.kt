@@ -139,7 +139,7 @@ internal object SshUi {
                             }
                             Text(actual,style=MaterialTheme.typography.titleMedium)
                             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                                Button(onClick={SshService.start(a)},enabled=!busy&&!active&&!dirty&&phase!="unconfirmed") {Text("Start server")}
+                                Button(onClick={BiometricGate.require(a,"Start SSH server"){SshService.start(a)}},enabled=!busy&&!active&&!dirty&&phase!="unconfirmed") {Text("Start server")}
                                 OutlinedButton(onClick={SshService.stop(a)},enabled=active||phase=="unconfirmed"||phase=="error") {Text("Stop server")}
                             }
                             if(dirty)Text("Save settings before starting.",color=MaterialTheme.colorScheme.primary)
@@ -162,7 +162,7 @@ internal object SshUi {
                             if(!data.optBoolean("passwordReady"))Text("Set a root password first to enable password login.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                                 Button(onClick={a.sshAction("server-settings",request("port" to configuredPort,"lan" to lan,"lanConsent" to lan,"password" to password))},enabled=!busy&&!active&&dirty){Text("Save")}
-                                TextButton(onClick={a.terminalCommand("ssh:passwd","Debian root password","passwd root")},enabled=!busy&&!active){Text("Set root password")}
+                                TextButton(onClick={BiometricGate.require(a,"Set root password"){a.terminalCommand("ssh:passwd","Debian root password","passwd root")}},enabled=!busy&&!active){Text("Set root password")}
                             }
                         }
                         Block("Connect") {

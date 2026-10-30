@@ -31,6 +31,7 @@ public final class MainActivity extends ComponentActivity {
 
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
+        AppLog.init(this);
         prefs=getSharedPreferences(RuntimeService.PREFS,0);
         try{
             new JobJournal(this).recover();
@@ -38,7 +39,8 @@ public final class MainActivity extends ComponentActivity {
             if(!pending.isEmpty()&&"interrupted".equals(new JobJournal(this).read(pending).optString("state")))
                 prefs.edit().putString("runtimeState",new AppRuntime(this).ready()?"ready":"interrupted").commit();
         }catch(Exception error){prefs.edit().putString("lastError","Could not recover the interrupted command metadata. Existing artifacts and history were preserved. "+error.getMessage()).commit();}
-        AppLog.init(this);AppLog.event("activity_create");
+        AppLog.event("activity_create");
+        ChatNotifications.recover(this);
         CatalogLoader.prefetch(this);
         for(String key:prefs.getAll().keySet()){
             if(key.startsWith("chatTerminalView:")){
@@ -46,14 +48,21 @@ public final class MainActivity extends ComponentActivity {
                 if(!TerminalPane.hasLiveSession(TerminalPane.chatKey(p,engine)))prefs.edit().remove(key).putBoolean(chatKey("chatSynced",engine,p),false).apply();
             }
         }
+        repairProjectPaths();
         consumeResult();
         continueChatHandoffs();
-        if(state==null)projects();
+        if(!ChatNotifications.open(this,prefs,getIntent())&&state==null)projects();
         WorkbenchUi.show(this);
+        AppLaunch.created(this,state);
     }
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(Intent.ACTION_MAIN.equals(intent.getAction()))projects();}
+    @Override protected void onNewIntent(Intent intent){
+        super.onNewIntent(intent);setIntent(intent);
+        if(!ChatNotifications.open(this,prefs,intent)&&Intent.ACTION_MAIN.equals(intent.getAction()))projects();
+        AppLaunch.handle(this,intent);
+    }
     @Override protected void onResume(){
         super.onResume();
+        ChatNotifications.foreground(true);
         if(!registered){registerReceiver(updates,new IntentFilter("dev.pocket.workbench.RESULT"),Context.RECEIVER_NOT_EXPORTED);registered=true;}
         consumeResult();
         if("Chat".equals(prefs.getString("tab",""))){
@@ -62,11 +71,15 @@ public final class MainActivity extends ComponentActivity {
         }
         if(toolsScreenVisible&&!busy()&&new AppRuntime(this).ready())toolsAction("status","tailscale");
     }
-    @Override protected void onPause(){flushEditorDraft();if(registered){unregisterReceiver(updates);registered=false;}super.onPause();}
+    @Override protected void onPause(){flushEditorDraft();if(registered){unregisterReceiver(updates);registered=false;}ChatNotifications.foreground(false);super.onPause();}
     @Override protected void onSaveInstanceState(Bundle state){flushEditorDraft();super.onSaveInstanceState(state);}
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){super.onActivityResult(requestCode,resultCode,data);if(!PhoneImport.onActivityResult(this,requestCode,resultCode,data))ChatAttachments.onActivityResult(this,requestCode,resultCode,data);}
     String project(){return prefs.getString("project","");}
+    /** Main command queue only; Run commands use their own lane. */
     boolean busy(){return !prefs.getString("pending","").isEmpty();}
+    /** True while a Run command (kind "run") awaits its result; at most one at a time. */
+    boolean runBusy(){return !prefs.getString("runPending","").isEmpty();}
+    private static String lane(String kind){return kind.equals("run")?"runPending":"pending";}
     void message(String value){new AlertDialog.Builder(this).setMessage(value).setPositiveButton("OK",null).show();}
     void select(String tab){prefs.edit().putString("tab",tab).apply();}
     void save(String key,String value){prefs.edit().putString(key+":"+project(),value).apply();}
@@ -74,10 +87,42 @@ public final class MainActivity extends ComponentActivity {
     static String quote(String value){return "'"+value.replace("'","'\\''")+"'";}
     static String pythonString(String value){return "__import__('base64').b64decode('"+Base64.encodeToString(value.getBytes(StandardCharsets.UTF_8),Base64.NO_WRAP)+"').decode('utf-8')";}
     void projects(){SharedPreferences.Editor edit=prefs.edit();String current=project();if(!current.isEmpty())edit.putString("lastProject",current);edit.putString("project","").apply();}
-    void openProject(String path){try{workspace("open",new JSONObject().put("path",path));}catch(JSONException e){message(e.toString());}}
-    void createProject(String path){try{workspace("create",new JSONObject().put("path",path));}catch(JSONException e){message(e.toString());}}
+    void openProject(String path){
+        if(!wellFormedProjectPath(path)){message("Choose an absolute folder path without backslashes.");return;}
+        try{workspace("open",new JSONObject().put("path",path));}catch(JSONException e){message(e.toString());}
+    }
+    void createProject(String path){
+        if(!wellFormedProjectPath(path)){message("Choose an absolute folder path without backslashes.");return;}
+        try{workspace("create",new JSONObject().put("path",path));}catch(JSONException e){message(e.toString());}
+    }
+    /** Mirrors workspace.py well_formed_project_path. JSON-escaped text such as \/root\/GitHub\/test is relative and once resolved under /root/GitHub. */
+    static boolean wellFormedProjectPath(String value){
+        if(value==null||!value.startsWith("/"))return false;
+        for(int n=0;n<value.length();n++){char c=value.charAt(n);if(c=='\\'||c<32||c==127)return false;}
+        String trimmed=value.replaceFirst("/+$","");
+        if(trimmed.isEmpty())return false;
+        for(String part:trimmed.substring(1).split("/",-1))if(part.isEmpty()||part.equals(".")||part.equals(".."))return false;
+        return true;
+    }
+    /** Drops malformed saved project paths from Home's lists and selection. Per-project data keys are left untouched. */
+    private void repairProjectPaths(){
+        SharedPreferences.Editor edit=prefs.edit();
+        boolean changed=false;
+        for(String list:new String[]{"recent","projects"}){
+            try{
+                JSONArray old=new JSONArray(prefs.getString(list,"[]")),next=new JSONArray();
+                for(int n=0;n<old.length();n++){String path=old.optString(n);if(wellFormedProjectPath(path))next.put(path);}
+                if(next.length()!=old.length()){edit.putString(list,next.toString());changed=true;}
+            }catch(JSONException malformed){AppLog.event("project_list_unreadable");}
+        }
+        for(String key:new String[]{"project","lastProject"}){
+            String path=prefs.getString(key,"");
+            if(!path.isEmpty()&&!wellFormedProjectPath(path)){edit.remove(key);changed=true;}
+        }
+        if(changed&&edit.commit())AppLog.event("project_paths_repaired");
+    }
     void deleteProject(String path,String confirmation){
-        if(busy()){message("Wait for the current command to finish.");return;}
+        if(busy()||runBusy()){message("Wait for the current command to finish.");return;}
         if(TerminalActivity.hasLiveSession(path)){message("End this project's terminal session before deleting its files.");return;}
         try{workspace("delete",new JSONObject().put("path",path).put("confirm",confirmation));}catch(JSONException e){message(e.toString());}
     }
@@ -314,23 +359,48 @@ public final class MainActivity extends ComponentActivity {
         try{
             JSONObject request=new JSONObject().put("engine",engine).put("project",p).put("model",model).put("thinkingLevel",thinkingLevel).put("message",prompt).put("attachments",attachments);
             boolean accepted=execute("chat","",p,request.toString());
-            if(accepted)prefs.edit().putString("prompt:"+p,"").apply();
+            if(accepted){prefs.edit().putString("prompt:"+p,"").apply();ChatNotifications.requestPermission(this);}
             return accepted;
         }catch(JSONException error){message(error.toString());return false;}
+    }
+    /** Notification direct reply: send()'s gates without UI. Main thread. Returns null once launched, else a short reason. Leaves the prompt draft alone. */
+    static String sendReply(Context context,String p,String engine,String model,String thinkingLevel,String prompt){
+        SharedPreferences prefs=context.getSharedPreferences(RuntimeService.PREFS,0);
+        if(p==null||p.isEmpty()||prompt==null||prompt.trim().isEmpty())return "Empty reply";
+        if(!java.util.Arrays.asList("omp","opencode","codex","claude","gemini").contains(engine))return "Unsupported CLI";
+        if(!new AppRuntime(context).ready())return "Runtime not installed";
+        if(TerminalPane.hasChatSession(p)||!prefs.getString("chatHandoff:"+p,"").isEmpty())return "CLI terminal active";
+        String pending=prefs.getString("pending","");
+        if(!pending.isEmpty()){
+            try{if(!settleChat(prefs,pending,new JobJournal(context).info(pending)))return "Workbench is busy";}
+            catch(Exception error){return "Workbench is busy";}
+        }
+        if(!prefs.getBoolean(chatKey("chatSynced",engine,p),false))return "Chat not synced";
+        try{
+            JSONObject request=new JSONObject().put("engine",engine).put("project",p).put("model",model).put("thinkingLevel",thinkingLevel).put("message",prompt).put("attachments",new JSONArray());
+            return startJob(context,prefs,"chat","",p,false,request.toString());
+        }catch(JSONException error){return error.toString();}
     }
     boolean execute(String kind,String command,String directory,String input){
         if(!new AppRuntime(this).ready()){message("Install the Workbench runtime first.");return false;}
         return launchJob(kind,command,directory,false,input);
     }
     private boolean launchJob(String kind,String command,String directory,boolean install,String input){
-        if(busy()){message("A command is still awaiting its result. Workbench will not guess whether it has stopped.");return false;}
+        String failure=startJob(this,prefs,kind,command,directory,install,input);
+        if(failure!=null)message(failure);
+        return failure==null;
+    }
+    /** Persists and starts one job in its lane (main queue or Run). Main thread. Returns null once started, else the reason it was not. */
+    private static String startJob(Context context,SharedPreferences prefs,String kind,String command,String directory,boolean install,String input){
+        String lane=lane(kind);
+        if(!prefs.getString(lane,"").isEmpty())return kind.equals("run")?"A Run command is still awaiting its result.":"A command is still awaiting its result. Workbench will not guess whether it has stopped.";
         String id=UUID.randomUUID().toString();
         try{
             JSONObject job=new JSONObject().put("kind",kind).put("project",directory).put("finished",false);
             String history=null;
             if(kind.equals("chat")){
                 JSONObject request=new JSONObject(input);
-                job.put("engine",request.getString("engine")).put("model",request.optString("model"));
+                job.put("engine",request.getString("engine")).put("model",request.optString("model")).put("thinkingLevel",request.optString("thinkingLevel"));
                 history=ChatStore.begin(prefs,directory,id,request.getString("message"),request.getString("engine"),request.optString("model"),request.optJSONArray("attachments"));
             }
             if(kind.equals("chatSync")||kind.equals("chatSessions")){
@@ -338,7 +408,7 @@ public final class MainActivity extends ComponentActivity {
                 String operation=request.optString("op","sync"),engine=request.getString("engine");
                 job.put("engine",engine).put("syncOp",operation).put("syncMode",request.optString("mode","native"));
                 if(operation.equals("resume"))job.put("sessionId",request.getString("sessionId"));
-                if(operation.equals("new")||operation.equals("resume"))ChatArchive.save(this,prefs,directory,engine);
+                if(operation.equals("new")||operation.equals("resume"))ChatArchive.save(context,prefs,directory,engine);
                 if(request.optString("mode").equals("terminal"))job.put("terminalConfig",request);
             }
             if(kind.equals("tools"))job.put("toolsOperation",new JSONObject(input).optString("op"));
@@ -347,19 +417,21 @@ public final class MainActivity extends ComponentActivity {
                 if(kind.equals("workspace:save")||request.optString("op").equals("runtime-save"))
                     job.put("editorPath",request.getString("path")).put("editorScope",kind.equals("browser")?"runtime":directory);
             }
-            SharedPreferences.Editor edit=prefs.edit().putString("pending",id).putString("job."+id,job.toString()).remove("lastError");
+            SharedPreferences.Editor edit=prefs.edit().putString(lane,id).putString("job."+id,job.toString());
+            if(!kind.equals("run"))edit.remove("lastError");
             if(history!=null)edit.putString(ChatStore.key(directory),history);
             if(!edit.commit())throw new IOException("Could not persist the command before starting it.");
-            new JobJournal(this).create(id,job);
+            new JobJournal(context).create(id,job);
             AppLog.job("job_start",kind,id,Integer.MIN_VALUE);
-            startForegroundService(new Intent(this,RuntimeService.class).setAction(install?"install":"command").putExtra("id",id).putExtra("command",command).putExtra("directory",directory).putExtra("input",input));
-            return true;
+            context.startForegroundService(new Intent(context,RuntimeService.class).setAction(install?"install":"command").putExtra("lane",kind.equals("run")?"run":"main").putExtra("id",id).putExtra("command",command).putExtra("directory",directory).putExtra("input",input));
+            return null;
         }catch(Exception error){
             AppLog.event("job_start_failed");
-            try{new JobJournal(this).interrupted(id,"The command could not be started. It was not replayed. "+error.getMessage());}catch(Exception saveFailure){AppLog.event("job_start_recovery_failed");}
-            SharedPreferences.Editor edit=prefs.edit().remove("pending").putString("lastError",error.toString());
+            try{new JobJournal(context).interrupted(id,"The command could not be started. It was not replayed. "+error.getMessage());}catch(Exception saveFailure){AppLog.event("job_start_recovery_failed");}
+            SharedPreferences.Editor edit=prefs.edit().remove(lane);
+            if(kind.equals("run"))edit.putString("run:"+directory,"Could not start: "+error.getMessage());else edit.putString("lastError",error.toString());
             if(kind.equals("chat"))try{ChatStore.interrupted(prefs,directory,id,edit);}catch(JSONException ignored){}
-            edit.commit();message(error.toString());return false;
+            edit.commit();return error.toString();
         }
     }
     private void acknowledgeEditorSave(JSONObject result,String scope,SharedPreferences.Editor edit)throws JSONException{
@@ -369,19 +441,51 @@ public final class MainActivity extends ComponentActivity {
         if(prefs.contains(draftKey)&&prefs.getString(revisionKey,"").equals(result.getString("previousRevision")))
             edit.putString(revisionKey,result.getString("revision"));
     }
-    void consumeResult(){
+    void consumeResult(){consumeRun();consumeMain();}
+    /** Run lane: live partial output while running, then final output. Never touches lastError or the main queue. */
+    private void consumeRun(){
+        String id=prefs.getString("runPending","");if(id.isEmpty())return;
+        String p="";
+        try{
+            JSONObject job=new JobJournal(this).read(id);
+            p=job.getString("project");
+            String err=job.optString("stderr"),output=job.optString("stdout")+(err.isEmpty()?"":"\n"+err);
+            boolean truncated=job.optBoolean("truncated");
+            if(!job.optBoolean("finished")){
+                prefs.edit().putString("run:"+p,output+"\n[Running; exit status pending]"+(truncated?"\n[Output exceeded the capture limit]":"")).apply();
+                return;
+            }
+            int code=job.optInt("exit",-1);
+            boolean interrupted="interrupted".equals(job.optString("state"));
+            AppLog.job(code==0&&job.optInt("error")==Activity.RESULT_OK&&!truncated?"job_complete":"job_failed","run",id,code);
+            SharedPreferences.Editor edit=prefs.edit().remove("runPending").putString("run:"+p,output+(interrupted?"\n[Interrupted; exit status unknown; not replayed]":"\n[exit "+code+"]")+(truncated?"\n[Output exceeded the capture limit; result not applied]":""));
+            LocalDev.finishRun(prefs,edit,p,interrupted?null:Integer.valueOf(code));
+            if(!edit.commit())throw new IOException("Could not persist the completed Run result.");
+        }catch(Exception e){
+            SharedPreferences.Editor edit=prefs.edit().remove("runPending");
+            if(p.isEmpty())edit.putString("lastError","Could not read the Run result. "+e);else edit.putString("run:"+p,"Could not read the Run result. "+e);
+            edit.apply();
+        }
+    }
+    /** Settles a successful native chat turn that needs no follow-up sync or handoff, so it works without the activity. Returns whether `pending` was cleared. */
+    private static boolean settleChat(SharedPreferences prefs,String id,JSONObject job)throws IOException{
+        String p=job.optString("project"),engine=job.optString("engine");
+        if(!"chat".equals(job.optString("kind"))||!job.optBoolean("finished")||"interrupted".equals(job.optString("state"))||job.optInt("exit",-1)!=0
+            ||job.optInt("error")!=Activity.RESULT_OK||job.optBoolean("truncated")||!prefs.getString("chatHandoff:"+p,"").isEmpty()||!NativeAgentSession.hasSession(p,engine))return false;
+        AppLog.job("job_complete","chat",id,0);
+        if(!prefs.edit().remove("pending").remove("lastError").commit())throw new IOException("Could not persist the completed command result.");
+        return true;
+    }
+    private void consumeMain(){
         String id=prefs.getString("pending","");if(id.isEmpty())return;
         String resultDetails="";
         try{
             JobJournal journal=new JobJournal(this);
             JSONObject job=journal.info(id);
-            if(!job.optBoolean("finished")&&!"run".equals(job.optString("kind")))return;
+            if(!job.optBoolean("finished"))return;
+            if(settleChat(prefs,id,job)){flushEditorDraft();continueChatHandoffs();return;}
             job=journal.read(id);
             String kind=job.getString("kind"),p=job.getString("project"),out=job.optString("stdout"),err=job.optString("stderr");
-            if(!job.optBoolean("finished")){
-                if(kind.equals("run"))prefs.edit().putString("run:"+p,out+(err.isEmpty()?"":"\n"+err)+"\n[Running; exit status pending]"+(job.optBoolean("truncated")?"\n[Output exceeded the capture limit]":"")).apply();
-                return;
-            }
             int code=job.optInt("exit",-1);
             boolean truncated=job.optBoolean("truncated");
             boolean ok=code==0&&job.optInt("error")==Activity.RESULT_OK&&!truncated;
@@ -392,7 +496,7 @@ public final class MainActivity extends ComponentActivity {
             resultDetails=value;
             SharedPreferences.Editor edit=prefs.edit().remove("pending");
             if(kind.equals("tools")&&job.optString("toolsOperation").equals("install-consented"))edit.putBoolean("engineInventoryDirty",true);
-            if(interrupted){edit.putString("lastError",value);if(kind.equals("run"))edit.putString("run:"+p,value);}
+            if(interrupted)edit.putString("lastError",value);
             else if(kind.equals("chatSync")){
                 String engine=job.getString("engine");
                 String operation=job.optString("syncOp","sync");
@@ -441,7 +545,7 @@ public final class MainActivity extends ComponentActivity {
                     edit.putString("engineInventoryError",error).putString("lastError",error);
                 }
             }
-            else if(!ok){edit.putString("lastError",value);if(kind.equals("run"))edit.putString("run:"+p,value);}
+            else if(!ok)edit.putString("lastError",value);
             else if(kind.equals("tools")||kind.equals("ssh")||kind.equals("browser")){
                 JSONObject result=new JSONObject(out);
                 edit.putString(kind,result.toString()).remove("lastError");
@@ -449,14 +553,19 @@ public final class MainActivity extends ComponentActivity {
             }
             else if(kind.startsWith("workspace:")){
                 String op=kind.substring(10);
-                if(op.equals("projects"))edit.putString("projects",new JSONArray(out).toString());
+                if(op.equals("projects")){
+                    JSONArray found=new JSONArray(out),valid=new JSONArray();
+                    for(int n=0;n<found.length();n++)if(wellFormedProjectPath(found.optString(n)))valid.put(found.getString(n));
+                    edit.putString("projects",valid.toString());
+                }
                 else if(op.equals("open")||op.equals("create")||op.equals("init")||op.equals("github-clone")){
                     JSONObject selected=new JSONObject(out);String path=selected.getString("path"),state=selected.getString("state");
+                    if(!wellFormedProjectPath(path))throw new IOException("The runtime returned an invalid project path; it was not saved.");
                     if(state.equals("repository")){
                         java.util.Set<String> hidden=new java.util.HashSet<>(prefs.getStringSet("hiddenProjects",java.util.Collections.emptySet()));hidden.remove(path);edit.putStringSet("hiddenProjects",hidden);
                         edit.putString("project",path).putString("folder:"+path,"");
                         JSONArray recent=new JSONArray(prefs.getString("recent","[]")),next=new JSONArray().put(path);
-                        for(int n=0;n<recent.length()&&next.length()<12;n++){String previous=recent.getString(n);if(!previous.trim().isEmpty()&&!previous.equals(path))next.put(previous);}
+                        for(int n=0;n<recent.length()&&next.length()<12;n++){String previous=recent.getString(n);if(wellFormedProjectPath(previous)&&!previous.equals(path))next.put(previous);}
                         edit.putString("recent",next.toString());
                     }else if(state.equals("missing"))new AlertDialog.Builder(this).setTitle("Create local Git project?").setMessage(path+"\n\nThis folder does not exist. Create it and initialize Git without a remote?").setNegativeButton("Cancel",null).setPositiveButton("Create",(d,w)->createProject(path)).show();
                     else new AlertDialog.Builder(this).setTitle("Initialize this folder as a local Git project?").setMessage(path+"\n\nExisting files stay in place. No remote repository is created. You can also cancel and keep browsing runtime files.").setNegativeButton("Cancel",null).setPositiveButton("Initialize",(d,w)->{try{workspace("init",new JSONObject().put("path",path));}catch(JSONException error){message(error.toString());}}).show();

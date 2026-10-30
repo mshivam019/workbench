@@ -1,0 +1,5 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="terminal" android:enabled="true" android:icon="@drawable/shortcut_terminal" android:shortcutShortLabel="@string/shortcut_terminal" android:shortcutLongLabel="@string/shortcut_terminal_long">
+        <intent android:action="dev.pocket.workbench.TERMINAL" android:targetPackage="dev.pocket.workbench" android:targetClass="dev.pocket.workbench.MainActivity" />
+    </shortcut>
+</shortcuts>

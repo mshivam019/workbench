@@ -338,10 +338,17 @@ internal object ChatUi {
                     }
                     AttachmentsUi.Composer(a, project, attachments, copyingAttachments, !busy && !handoff && !terminalActive)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                        IconButton(
-                            onClick = { ChatAttachments.pick(a) },
-                            enabled = !busy && !handoff && !terminalActive && !copyingAttachments && attachments.length() < ChatAttachments.MAX_FILES
-                        ) { Icon(Icons.Default.AttachFile, "Attach files or images") }
+                        Box {
+                            var attachMenu by remember { mutableStateOf(false) }
+                            IconButton(
+                                onClick = { attachMenu = true },
+                                enabled = !busy && !handoff && !terminalActive && !copyingAttachments && attachments.length() < ChatAttachments.MAX_FILES
+                            ) { Icon(Icons.Default.AttachFile, "Attach files or images") }
+                            DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
+                                DropdownMenuItem(text = { Text("Photos") }, leadingIcon = { Icon(Icons.Default.PhotoLibrary, null) }, onClick = { attachMenu = false; ChatAttachments.pickPhotos(a) })
+                                DropdownMenuItem(text = { Text("Files") }, leadingIcon = { Icon(Icons.Default.Description, null) }, onClick = { attachMenu = false; ChatAttachments.pick(a) })
+                            }
+                        }
                         TextField(
                             prompt, { prompt = it; a.save("prompt", it) }, modifier = Modifier.weight(1f),
                             placeholder = { Text("Message") }, minLines = 1, maxLines = 4,

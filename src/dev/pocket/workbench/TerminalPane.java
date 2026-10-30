@@ -46,6 +46,15 @@ final class TerminalPane extends LinearLayout {
         return active;
     }
     static boolean isSessionEnding(String key) { Holder h = SESSIONS.get(key); return h != null && h.session.isFinishing(); }
+    /** The last {@code lines} non-blank screen rows of a live session, or null; read on the UI thread. */
+    static String screenTail(String key, int lines) {
+        Holder h = SESSIONS.get(key);
+        if (h == null || !h.session.isRunning()) return null;
+        String[] rows = h.session.rows(0, h.session.rowCount() - 1).split("\n", -1);
+        int end = rows.length;
+        while (end > 0 && rows[end - 1].trim().isEmpty()) end--;
+        return String.join("\n", java.util.Arrays.asList(rows).subList(Math.max(0, end - lines), end));
+    }
     /** Requests an owned PTY's exit; completion runs on the UI thread only after it is reaped. */
     static boolean endSession(String key, Runnable onReaped) {
         Holder h = SESSIONS.get(key);

@@ -6,11 +6,9 @@ import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.database.Cursor;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
-import android.provider.OpenableColumns;
 import android.widget.Toast;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -22,6 +20,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.BiConsumer;
 
 /** Copies files the user picks from phone storage into a folder of the Debian filesystem. */
 final class PhoneImport {
@@ -68,11 +67,27 @@ final class PhoneImport {
         if (selected.isEmpty() || copying) return true;
         copying = true;
         publish(context, "copying", destination, selected.size() + (selected.size() == 1 ? " file" : " files"));
-        COPIER.execute(() -> copy(context, destination, selected));
+        COPIER.execute(() -> copy(context, destination, selected, null, (ok, outcome) ->
+            new Handler(Looper.getMainLooper()).post(() -> Toast.makeText(context, outcome, Toast.LENGTH_LONG).show())));
         return true;
     }
 
-    private static void copy(Context context, String destination, List<Uri> selected) {
+    /**
+     * Saves files shared from another app into the absolute Debian folder {@code guestFolder}, never
+     * overwriting. The caller keeps its read grant alive until {@code done} runs on the main thread.
+     */
+    static void importShared(Context context, String guestFolder, List<SharedSource> sources, BiConsumer<Boolean, String> done) {
+        Context app = context.getApplicationContext();
+        Handler main = new Handler(Looper.getMainLooper());
+        if (copying) { main.post(() -> done.accept(false, "An import is already running.")); return; }
+        if (!new AppRuntime(app).ready()) { main.post(() -> done.accept(false, "Install the Workbench runtime first.")); return; }
+        copying = true;
+        publish(app, "copying", guestFolder, sources.size() + (sources.size() == 1 ? " file" : " files"));
+        COPIER.execute(() -> copy(app, guestFolder, null, sources, (ok, outcome) -> main.post(() -> done.accept(ok, outcome))));
+    }
+
+    /** Copies picker URIs or prepared sources, then publishes and reports the user-facing outcome. */
+    private static void copy(Context context, String destination, List<Uri> selected, List<SharedSource> prepared, BiConsumer<Boolean, String> report) {
         List<File> created = new ArrayList<>();
         String outcome;
         String state;
@@ -80,16 +95,20 @@ final class PhoneImport {
             File rootfs = new AppRuntime(context).rootfs.getCanonicalFile();
             File folder = new File(rootfs, destination.substring(1)).getCanonicalFile();
             // Guest symlinks are absolute guest paths; resolving them on Android must not leave Debian.
-            if (!folder.toPath().startsWith(rootfs.toPath()) || !folder.isDirectory())
+            if (!destination.startsWith("/") || !folder.toPath().startsWith(rootfs.toPath()) || !folder.isDirectory())
                 throw new IOException(destination + " is not a folder inside Debian.");
+            List<SharedSource> sources = prepared;
+            if (sources == null) {
+                sources = new ArrayList<>();
+                for (Uri uri : selected) sources.add(SharedSource.of(context, uri));
+            }
             List<String> names = new ArrayList<>();
-            for (Uri uri : selected) {
-                String name = displayName(context, uri);
+            for (SharedSource source : sources) {
+                String name = source.safeName("imported-file", 200);
                 File target = reserve(folder, name);
                 created.add(target);
-                try (InputStream input = context.getContentResolver().openInputStream(uri);
+                try (InputStream input = source.open(context);
                      FileOutputStream output = new FileOutputStream(target)) {
-                    if (input == null) throw new IOException("Could not read " + name);
                     byte[] buffer = new byte[65536];
                     int count;
                     while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
@@ -108,8 +127,7 @@ final class PhoneImport {
             copying = false;
         }
         publish(context, state, destination, outcome);
-        String message = outcome;
-        new Handler(Looper.getMainLooper()).post(() -> Toast.makeText(context, message, Toast.LENGTH_LONG).show());
+        report.accept(state.equals("done"), outcome);
     }
 
     /** Creates a new empty file, adding " (n)" before the extension instead of overwriting. */
@@ -122,18 +140,6 @@ final class PhoneImport {
             if (candidate.createNewFile()) return candidate;
         }
         throw new IOException("Too many files named " + name);
-    }
-
-    private static String displayName(Context context, Uri uri) {
-        String name = null;
-        try (Cursor cursor = context.getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-            if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0)) name = cursor.getString(0);
-        } catch (RuntimeException ignored) {}
-        String cleaned = (name == null ? "" : name).replaceAll("[\\p{Cntrl}/\\\\]", "_").trim();
-        if (cleaned.isEmpty() || cleaned.equals(".") || cleaned.equals("..")) cleaned = "imported-file";
-        int end = cleaned.length();
-        while (cleaned.substring(0, end).getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 200) end--;
-        return cleaned.substring(0, end);
     }
 
     private static void publish(Context context, String state, String destination, String message) {

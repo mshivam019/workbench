@@ -89,6 +89,19 @@ final class NativeAgentSession {
             if(onReaped!=null)MAIN.post(onReaped);
         },"workbench-agent-close").start();
     }
+    /**
+     * Asks an idle resident chat worker for this CLI to report its model catalog from the process
+     * it already has open, avoiding a fresh CLI startup. Null when no such worker can answer.
+     */
+    static JSONObject catalog(String engine){
+        Worker idle=null;
+        synchronized(WORKERS){
+            for(Worker worker:WORKERS.values())
+                if(worker.engine.equals(engine)&&!worker.closing&&!worker.busy&&worker.process.isAlive()){idle=worker;break;}
+        }
+        if(idle==null)return null;
+        try{return idle.catalog();}catch(IOException|JSONException failure){return null;}
+    }
 
     private static final class Worker {
         final Context context;
@@ -158,6 +171,21 @@ final class NativeAgentSession {
                     store.accept(event);
                 }
             }finally{synchronized(capture){activeOut=null;activeErr=null;}busy=false;changed(context);}
+        }
+        /** Serialized with submit(): never interleaves with a chat turn's event stream. */
+        synchronized JSONObject catalog()throws IOException,JSONException {
+            if(closing||busy||!process.isAlive())return null;
+            String identity="catalog-"+java.util.UUID.randomUUID();
+            input.write(new JSONObject().put("id",identity).put("op","catalog").toString().getBytes(StandardCharsets.UTF_8));input.write('\n');input.flush();
+            JSONObject catalog=null;
+            while(true){
+                String line=readLine();
+                if(line==null)throw new IOException("The resident native agent stopped.");
+                JSONObject event=new JSONObject(line);
+                if(!identity.equals(event.optString("turnId")))throw new IOException("The resident native agent returned an unrelated event.");
+                if("catalog".equals(event.optString("type")))catalog=event.optJSONObject("catalog");
+                if("turn_end".equals(event.optString("type")))return event.optInt("exit",1)==0?catalog:null;
+            }
         }
         private String readLine()throws IOException {
             StringBuilder line=new StringBuilder();int value;

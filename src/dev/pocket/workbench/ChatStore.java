@@ -141,6 +141,11 @@ final class ChatStore {
         error=detail.length()>8192?detail.substring(0,8192)+"…":detail;
         assistant.put("error",error);dirty=true;
     }
+    /** Short in-flight status for the live notification; never includes reply text. */
+    synchronized String liveStatus(){
+        String tool=assistant.optString("toolStatus");
+        return !tool.isEmpty()?tool:textLength>0?"Writing reply":"Thinking";
+    }
     synchronized void flush(){
         if(!dirty||saveFailure!=null)return;
         try{

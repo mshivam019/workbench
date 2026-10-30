@@ -177,6 +177,11 @@ class Session:
     def __exit__(self, *_):
         self.close()
 
+    def catalog(self):
+        """The catalog from this session's already-running OpenCode server."""
+        import opencode_provider
+        return opencode_provider.catalog_from_server(self.url, self.env, self.project)
+
     def _info(self):
         response = opencode_runtime.api(self.url, self.env, self.route, self.project)
         info = response.get("data") if isinstance(response, dict) else None

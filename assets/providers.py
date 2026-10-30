@@ -55,6 +55,12 @@ def models(request):
             if isinstance(error, safe_types):
                 raise ProviderError(str(error)) from None
             raise
+    return finish(engine, result)
+
+
+def finish(engine, result):
+    """Normalize a native catalog; shared by fresh loads and resident chat sessions."""
+    setup = ENGINES[engine][1]
     for provider in result["providers"]:
         for model in provider["models"]:
             # Raw IDs stay verbatim; this is the selected tool's adapter
@@ -167,11 +173,16 @@ def omp_models(request):
     response = responses.get("models", {})
     if process.returncode != 0 or not response.get("success"):
         raise ProviderError("OMP could not return its selectable model catalog. Check OMP configuration in Tools; no fallback model IDs were invented.")
-    catalog = response.get("data", {}).get("models")
+    state = responses.get("state", {})
+    return omp_catalog(response.get("data", {}), state.get("data", {}) if state.get("success") else {}, env)
+
+
+def omp_catalog(models_data, state_data, env):
+    """Build the catalog from OMP's get_available_models and get_state results."""
+    catalog = models_data.get("models")
     if not isinstance(catalog, list):
         raise ProviderError("OMP returned an unsupported model catalog format.")
-    state = responses.get("state", {})
-    current = state.get("data", {}).get("model") if state.get("success") else None
+    current = state_data.get("model")
     providers = {}
     for model in catalog:
         if not isinstance(model, dict) or not all(isinstance(model.get(key), str) and model[key] for key in ("provider", "id", "name")):
@@ -182,7 +193,7 @@ def omp_models(request):
         if not any(item["id"] == model["id"] for item in row["models"]):
             active = isinstance(current, dict) and current.get("provider") == provider and current.get("id") == model["id"]
             row["models"].append({"id": model["id"], "name": model["name"], "available": True,
-                                  **omp_thinking(model, state.get("data", {}).get("thinkingLevel") if active else None)})
+                                  **omp_thinking(model, state_data.get("thinkingLevel") if active else None)})
         if provider == "anthropic" and selected_occ(env):
             row["credentialSource"] = "selected_occ_environment"
     default = ""

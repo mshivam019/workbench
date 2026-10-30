@@ -83,6 +83,20 @@ def native_pid(session):
     return getattr(process, "pid", None)
 
 
+def catalog_request_id(line, oversized):
+    """The request ID when a line asks the resident session for its model catalog."""
+    if oversized:
+        return None
+    try:
+        request = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(request, dict) or request.get("op") != "catalog":
+        return None
+    identity = request.get("id")
+    return identity if isinstance(identity, str) and 0 < len(identity) <= 128 else None
+
+
 def worker(engine, project):
     global MESSAGE_ID, TURN_ID
     module, session, selection = None, None, None
@@ -99,6 +113,22 @@ def worker(engine, project):
                         line = sys.stdin.readline(MAX_REQUEST + 1)
                 request, exit_code = None, 1
                 TURN_ID, MESSAGE_ID = "", uuid.uuid4().hex
+                catalog_id = catalog_request_id(line, oversized)
+                if catalog_id is not None:
+                    # Answer from the already-running CLI; never start, close or change the session.
+                    TURN_ID = catalog_id
+                    code = 1
+                    try:
+                        if session is None or not hasattr(session, "catalog"):
+                            raise ProviderError("No open session can list this CLI's models.")
+                        from providers import finish
+                        emit({"type": "catalog", "catalog": finish(engine, session.catalog())})
+                        code = 0
+                    except Exception as error:
+                        emit({"type": "error", "error": safe_detail(error, module)})
+                    emit({"type": "turn_end", "turnId": TURN_ID, "exit": code})
+                    TURN_ID = None
+                    continue
                 try:
                     if oversized:
                         raise ProviderError("Chat request exceeded the supported payload limit.")

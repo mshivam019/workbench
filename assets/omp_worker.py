@@ -107,6 +107,11 @@ class Session:
         rows = self._call("get_messages", preserve_events=preserve_events).get("messages")
         return {ident for row, ident, _ in omp_message_rows(rows) if row["role"] == "user"}
 
+    def catalog(self):
+        """The selectable catalog from this already-running OMP process, without a new startup."""
+        from providers import omp_catalog
+        return omp_catalog(self._call("get_available_models"), self._call("get_state"), omp_environment())
+
     def turn(self, request, emit):
         model = request.get("model", "")
         thinking = request.get("thinkingLevel", "")
