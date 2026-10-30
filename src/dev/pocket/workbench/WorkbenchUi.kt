@@ -20,6 +20,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.NoteAdd
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -108,7 +109,7 @@ object WorkbenchUi {
             "ssh"->{SshUi.Screen(a,busy){utility=""};return}
             "files"->{FolderBrowserUi.Screen(a,busy,pickingFolder){utility=""};return}
             "github"->{GithubCloneUi.Screen(a,busy){utility=""};return}
-            "sessions"->{TerminalSessionsUi.Screen(a){utility=""};return}
+            "sessions"->{TerminalSessionsUi.Screen(a,{utility="ssh"}){utility=""};return}
         }
         var actions by remember { mutableStateOf(false) }
         var newProject by remember { mutableStateOf(false) }
@@ -126,8 +127,12 @@ object WorkbenchUi {
                 } },
                 navigationIcon = { if(project.isNotEmpty()) IconButton(onClick={a.onBackPressedDispatcher.onBackPressed()}) { Icon(Icons.AutoMirrored.Filled.ArrowBack,"Back") } },
                 actions = {
-                    if(project.isEmpty()) IconButton(onClick={a.terminal()}) { Icon(Icons.Default.Terminal,"Open terminal") }
-                    if(project.isEmpty()) IconButton(onClick={a.workspace("projects",JSONObject())},enabled=!busy) { Icon(Icons.Default.Refresh,"Refresh projects") }
+                    var terminalMenu by remember { mutableStateOf(false) }
+                    if(project.isEmpty()) Box {
+                        IconButton(onClick={terminalMenu=true}) { Icon(Icons.Default.Terminal,"Open terminal") }
+                        TerminalSessionsUi.LaunchMenu(a,terminalMenu,{terminalMenu=false}) {utility="ssh"}
+                    }
+                    Loading.BarAction(busy) { if(project.isEmpty()) IconButton(onClick={a.workspace("projects",JSONObject())}) { Icon(Icons.Default.Refresh,"Refresh projects") } }
                     IconButton(onClick={actions=true}) { Icon(Icons.Default.MoreVert,"Commands") }
                 }
             ) },
@@ -149,7 +154,6 @@ object WorkbenchUi {
                 }
             }
         ) { padding -> Column(Modifier.fillMaxSize().padding(padding)) {
-            if(busy) LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(horizontal=16.dp))
             val error = a.prefs.getString("lastError", "") ?: ""
             if(error.isNotEmpty()&&project.isNotEmpty()) ErrorCard(error) { a.prefs.edit().remove("lastError").apply() }
             val notice = a.prefs.getString("notice", "") ?: ""
@@ -178,8 +182,8 @@ object WorkbenchUi {
             val commands=remember(a,project){buildList<Pair<String,()->Unit>> {
                 add("Switch project" to {a.projects()})
                 add("New local Git project" to {newProject=true})
-                add("Open terminal" to {a.terminal()})
-                add("Runtime files" to {pickingFolder=false;utility="files"})
+                add("Terminals" to {utility="sessions"})
+                add("Debian files" to {pickingFolder=false;utility="files"})
                 add("Tools & accounts" to {utility="tools"})
                 add("SSH" to {utility="ssh"})
                 if(project.isNotEmpty()){
@@ -190,7 +194,7 @@ object WorkbenchUi {
                 }
             }}
             commands.filter { matches(query,it.first)>=0 }.forEach { (label,action) ->
-                ListItem(headlineContent={Text(label,color=if(label=="Delete local project")MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)},colors=ListItemDefaults.colors(containerColor=Color.Transparent),modifier=Modifier.clickable(enabled=!busy||label=="SSH"||label=="Tools & accounts"||label=="Runtime files"||label=="Open terminal") {actions=false;action()})
+                ListItem(headlineContent={Text(label,color=if(label=="Delete local project")MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)},colors=ListItemDefaults.colors(containerColor=Color.Transparent),modifier=Modifier.clickable(enabled=!busy||label in setOf("SSH","Tools & accounts","Debian files","Terminals")) {actions=false;action()})
             }
             Spacer(Modifier.height(24.dp))
             }
@@ -214,17 +218,11 @@ object WorkbenchUi {
         Scaffold(topBar={TopAppBar(title={Text("Workbench")})}) {padding->
             LazyColumn(Modifier.fillMaxSize().padding(padding),contentPadding=PaddingValues(24.dp),verticalArrangement=Arrangement.spacedBy(20.dp)) {
                 item {Icon(Icons.Default.Terminal,null,Modifier.size(48.dp),tint=MaterialTheme.colorScheme.primary)}
-                item {Text("Your phone. Your runtime.",style=MaterialTheme.typography.headlineLarge)}
-                item {Text("Workbench installs its own private Debian environment. You do not need Termux, a server, or manual terminal setup.",style=MaterialTheme.typography.bodyLarge)}
-                item {Card {Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                    Text("Base workspace",style=MaterialTheme.typography.titleMedium)
-                    Text("Shell · Git · Python · certificates · SSH client and server")
-                    Text("About 100 MB download and 500 MB storage. SSH server stays off. No accounts, projects, or credentials are copied from other apps.",style=MaterialTheme.typography.bodySmall)
-                }}}
-                if(busy) item {Column(verticalArrangement=Arrangement.spacedBy(16.dp)){LinearWavyProgressIndicator(Modifier.fillMaxWidth());Text(detail.ifEmpty {"Preparing private runtime…"})}}
+                item {Text("Set up Workbench",style=MaterialTheme.typography.headlineLarge)}
+                item {Text("Installs a private Debian environment with Git, Python and SSH. About 100 MB to download.",style=MaterialTheme.typography.bodyLarge,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+                if(busy) item {Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(16.dp)){Loading.Spinner(size=40.dp);Text(detail.ifEmpty {"Preparing…"})}}
                 else item {Button(onClick={a.installRuntime()},modifier=Modifier.fillMaxWidth().heightIn(min=56.dp)){Text(if(state=="failed"||state=="interrupted")"Retry setup" else "Install runtime")}}
                 if(error.isNotEmpty()) item {ErrorCard(error){a.prefs.edit().remove("lastError").apply()}}
-                item {Text("Existing Termux projects and logins remain untouched. This runtime belongs only to Workbench.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
             }
         }
     }
@@ -238,81 +236,57 @@ object WorkbenchUi {
         val last=a.prefs.getString("lastProject","")?.takeIf {it in paths}?:paths.firstOrNull()
         val error=a.prefs.getString("lastError","")?:""
         val filtered=remember(paths,query){paths.map {it to matches(query,it)}.filter {it.second>=0}.sortedBy {it.second}}
-        LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(start=20.dp,end=20.dp,top=12.dp,bottom=24.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
-            item {
-                Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                    Text("Your workspace.",style=MaterialTheme.typography.headlineLarge)
-                    Text("Start something new. Pick up where you left off.",style=MaterialTheme.typography.bodyLarge,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
+        LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(start=16.dp,end=16.dp,top=8.dp,bottom=24.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             if(query.isEmpty()&&last!=null) item {
                 val branch=obj(a.prefs.getString("workspace:changes:$last","")?:"").optString("branch")
                 Card(modifier=Modifier.fillMaxWidth().combinedClickable(enabled=!busy,onClick={a.openProject(last)},onLongClick={menuProject=last}),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.primaryContainer),shape=RoundedCornerShape(28.dp)) {
-                    Column(Modifier.fillMaxWidth().padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                            Text("CONTINUE",Modifier.weight(1f),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onPrimaryContainer)
-                            Icon(Icons.Default.ArrowOutward,null,tint=MaterialTheme.colorScheme.onPrimaryContainer)
+                    Row(Modifier.fillMaxWidth().padding(20.dp),verticalAlignment=Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                            Text(last.substringAfterLast('/'),style=MaterialTheme.typography.titleLarge,color=MaterialTheme.colorScheme.onPrimaryContainer,maxLines=1,overflow=TextOverflow.Ellipsis)
+                            if(branch.isNotEmpty()) Text(branch,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onPrimaryContainer)
                         }
-                        Text(last.substringAfterLast('/'),style=MaterialTheme.typography.titleLarge,color=MaterialTheme.colorScheme.onPrimaryContainer,maxLines=1,overflow=TextOverflow.Ellipsis)
-                        Text(branch.ifEmpty {"Local Git project"},style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onPrimaryContainer)
+                        Icon(Icons.Default.ArrowOutward,"Continue",tint=MaterialTheme.colorScheme.onPrimaryContainer)
                     }
                 }
             }
             item {
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                    FilledTonalButton(onClick=onNew,enabled=!busy,modifier=Modifier.weight(1f).heightIn(min=56.dp)) {Icon(Icons.Default.Add,null);Spacer(Modifier.width(8.dp));Text("Create")}
-                    OutlinedButton(onClick=onOpen,enabled=!busy,modifier=Modifier.weight(1f).heightIn(min=56.dp)) {Icon(Icons.Default.FolderOpen,null);Spacer(Modifier.width(8.dp));Text("Open")}
-                }
-            }
-            item {
-                OutlinedButton(onClick={onUtility("github")},enabled=!busy,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) {
-                    Icon(Icons.Default.Download,null);Spacer(Modifier.width(8.dp));Text("Clone GitHub repository")
-                }
-            }
-            item {
-                TextButton(onClick={onUtility("sessions")},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) {
-                    Icon(Icons.Default.Terminal,null);Spacer(Modifier.width(8.dp));Text("Terminal sessions")
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(onClick=onNew,enabled=!busy,modifier=Modifier.weight(1f).heightIn(min=52.dp),contentPadding=PaddingValues(horizontal=8.dp)) {Icon(Icons.Default.Add,null,Modifier.size(18.dp));Spacer(Modifier.width(6.dp));Text("New")}
+                    OutlinedButton(onClick=onOpen,enabled=!busy,modifier=Modifier.weight(1f).heightIn(min=52.dp),contentPadding=PaddingValues(horizontal=8.dp)) {Icon(Icons.Default.FolderOpen,null,Modifier.size(18.dp));Spacer(Modifier.width(6.dp));Text("Open")}
+                    OutlinedButton(onClick={onUtility("github")},enabled=!busy,modifier=Modifier.weight(1f).heightIn(min=52.dp),contentPadding=PaddingValues(horizontal=8.dp)) {Icon(Icons.Default.Download,null,Modifier.size(18.dp));Spacer(Modifier.width(6.dp));Text("Clone")}
                 }
             }
             item {Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                AssistChip(onClick={onUtility("files")},label={Text("Runtime files")},leadingIcon={Icon(Icons.Default.Folder,null)},modifier=Modifier.heightIn(min=48.dp))
-                AssistChip(onClick={onUtility("tools")},label={Text("Tools")},leadingIcon={Icon(Icons.Default.Build,null)},modifier=Modifier.heightIn(min=48.dp))
-                AssistChip(onClick={onUtility("ssh")},label={Text("SSH")},leadingIcon={Icon(Icons.Default.Security,null)},modifier=Modifier.heightIn(min=48.dp))
+                listOf("Terminals" to "sessions","Files" to "files","Tools" to "tools","SSH" to "ssh").forEach {(label,route)->
+                    AssistChip(onClick={onUtility(route)},label={Text(label,Modifier.fillMaxWidth(),textAlign=androidx.compose.ui.text.style.TextAlign.Center,maxLines=1)},modifier=Modifier.weight(1f).heightIn(min=48.dp))
+                }
             }}
-            item {
-                OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),placeholder={Text("Jump to a project…")},leadingIcon={Icon(Icons.Default.Search,null)},singleLine=true,shape=RoundedCornerShape(20.dp))
-            }
-            item {
-                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                    Text("Projects",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
-                    Text("${filtered.size}",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            items(filtered,key={it.first}) { (p,_) ->
-                Card(modifier=Modifier.fillMaxWidth().combinedClickable(enabled=!busy,onClick={a.openProject(p)},onLongClick={menuProject=p}),shape=RoundedCornerShape(20.dp)) {
-                    ListItem(headlineContent={Text(p.substringAfterLast('/'),maxLines=1,overflow=TextOverflow.Ellipsis)},supportingContent={Text(p,maxLines=1,overflow=TextOverflow.Ellipsis)},leadingContent={Icon(Icons.Default.Folder,null,tint=MaterialTheme.colorScheme.primary)},trailingContent={IconButton(onClick={menuProject=p},enabled=!busy){Icon(Icons.Default.MoreVert,"Project actions: "+p.substringAfterLast('/'))}},colors=ListItemDefaults.colors(containerColor=Color.Transparent))
-                }
-            }
-            if(filtered.isEmpty()) item {Text(if(query.isEmpty()) "No projects yet. Create a local repository—no remote required." else "No matching projects.",Modifier.padding(vertical=12.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)}
             if(error.isNotEmpty()) item {
-                Card(shape=RoundedCornerShape(20.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surfaceContainer)) {
-                    Row(Modifier.fillMaxWidth().padding(16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                        Icon(Icons.Default.WarningAmber,null,tint=MaterialTheme.colorScheme.error)
-                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                            Text("Runtime needs attention",style=MaterialTheme.typography.labelLarge)
-                            Text("The last command failed. Open details to inspect it.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+                Card(shape=RoundedCornerShape(20.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.errorContainer)) {
+                    Row(Modifier.fillMaxWidth().padding(start=16.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically) {
+                        Text("Last command failed",Modifier.weight(1f),color=MaterialTheme.colorScheme.onErrorContainer)
                         TextButton(onClick={a.message(error)}) {Text("Details")}
+                        IconButton(onClick={a.prefs.edit().remove("lastError").apply()}) {Icon(Icons.Default.Close,"Dismiss error")}
                     }
                 }
             }
+            if(paths.size>3) item {
+                OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),placeholder={Text("Search projects")},leadingIcon={Icon(Icons.Default.Search,null)},singleLine=true,shape=RoundedCornerShape(20.dp))
+            }
+            item {Text("Projects",Modifier.padding(top=8.dp),style=MaterialTheme.typography.titleMedium)}
+            items(filtered,key={it.first}) { (p,_) ->
+                val parent=p.substringBeforeLast('/').takeIf {it!="/root/GitHub"}?.replaceFirst(Regex("^/root"),"~")
+                Card(modifier=Modifier.fillMaxWidth().combinedClickable(enabled=!busy,onClick={a.openProject(p)},onLongClick={menuProject=p}),shape=RoundedCornerShape(20.dp)) {
+                    ListItem(headlineContent={Text(p.substringAfterLast('/'),maxLines=1,overflow=TextOverflow.Ellipsis)},supportingContent=parent?.let {{Text(it,maxLines=1,overflow=TextOverflow.Ellipsis)}},leadingContent={Icon(Icons.Default.Folder,null,tint=MaterialTheme.colorScheme.primary)},trailingContent={IconButton(onClick={menuProject=p},enabled=!busy){Icon(Icons.Default.MoreVert,"Project actions: "+p.substringAfterLast('/'))}},colors=ListItemDefaults.colors(containerColor=Color.Transparent))
+                }
+            }
+            if(filtered.isEmpty()) item {Text(if(query.isEmpty()) "No projects yet." else "No matching projects.",Modifier.padding(vertical=12.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)}
         }
         menuProject?.let {p->ModalBottomSheet(onDismissRequest={menuProject=null}) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
             Text(p.substringAfterLast('/'),Modifier.padding(horizontal=24.dp,vertical=12.dp),style=MaterialTheme.typography.titleLarge)
-            Text(p,Modifier.padding(horizontal=24.dp,vertical=8.dp),style=MaterialTheme.typography.bodySmall)
-            ListItem(headlineContent={Text("Remove from Home")},supportingContent={Text("Keep the repository and its files.")},leadingContent={Icon(Icons.Default.RemoveCircleOutline,null)},colors=ListItemDefaults.colors(containerColor=Color.Transparent),modifier=Modifier.clickable(enabled=!busy){menuProject=null;a.removeProject(p)})
-            ListItem(headlineContent={Text("Delete local project",color=MaterialTheme.colorScheme.error)},supportingContent={Text("Delete files on this phone, not the remote.")},leadingContent={Icon(Icons.Default.DeleteOutline,null,tint=MaterialTheme.colorScheme.error)},colors=ListItemDefaults.colors(containerColor=Color.Transparent),modifier=Modifier.clickable(enabled=!busy){menuProject=null;deleteTarget=p})
+            ListItem(headlineContent={Text("Remove from Home")},leadingContent={Icon(Icons.Default.RemoveCircleOutline,null)},colors=ListItemDefaults.colors(containerColor=Color.Transparent),modifier=Modifier.clickable(enabled=!busy){menuProject=null;a.removeProject(p)})
+            ListItem(headlineContent={Text("Delete local project",color=MaterialTheme.colorScheme.error)},leadingContent={Icon(Icons.Default.DeleteOutline,null,tint=MaterialTheme.colorScheme.error)},colors=ListItemDefaults.colors(containerColor=Color.Transparent),modifier=Modifier.clickable(enabled=!busy){menuProject=null;deleteTarget=p})
             Spacer(Modifier.height(24.dp))
             }
         }}
@@ -323,10 +297,8 @@ object WorkbenchUi {
         var confirmation by remember(path){mutableStateOf("")}
         val name=path.substringAfterLast('/')
         AlertDialog(onDismissRequest=close,title={Text("Delete local project?")},text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
-            Text(path,style=MaterialTheme.typography.bodySmall)
-            Text("This permanently deletes the local folder, including uncommitted files. GitHub and other clones are not deleted. Stop programs using this folder first.")
-            Text("Type $name to confirm.",style=MaterialTheme.typography.labelLarge)
-            OutlinedTextField(confirmation,{confirmation=it},label={Text("Project folder name")},singleLine=true)
+            Text("Permanently deletes $path on this phone, including uncommitted work. Remote copies are not affected.")
+            OutlinedTextField(confirmation,{confirmation=it},label={Text("Type $name to confirm")},singleLine=true)
         }},dismissButton={TextButton(onClick=close){Text("Cancel")}},confirmButton={Button(onClick={a.deleteProject(path,confirmation);close()},enabled=!busy&&confirmation==name,colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.error,contentColor=MaterialTheme.colorScheme.onError)){Text("Delete local folder")}})
     }
 
@@ -334,8 +306,7 @@ object WorkbenchUi {
         var name by remember { mutableStateOf("") }
         val valid=name.isNotBlank()&&name!="."&&name!=".."&&!name.contains('/')&&!name.contains('\\')
         AlertDialog(onDismissRequest=close,title={Text("New local project")},text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            Text("Create a Git repository in GitHub/. No remote or account required.")
-            OutlinedTextField(name,{name=it},label={Text("Folder name")},singleLine=true,isError=name.isNotEmpty()&&!valid)
+            OutlinedTextField(name,{name=it},label={Text("Folder name")},supportingText={Text("/root/GitHub/${name.trim()}")},singleLine=true,isError=name.isNotEmpty()&&!valid)
         }},dismissButton={TextButton(onClick=close){Text("Cancel")}},confirmButton={Button(onClick={a.createProject("/root/GitHub/"+name.trim());close()},enabled=valid&&!busy){Text("Create project")}})
     }
 
@@ -349,7 +320,10 @@ object WorkbenchUi {
         var creating by rememberSaveable(project) { mutableStateOf(false) }
         val file=obj(a.stored("workspace:file"))
         val listing=array(a.stored("workspace:files")).objects()
-        val wanted=folder+"\n"+query
+        val importState=obj(a.prefs.getString(PhoneImport.STATE,"")?:"")
+        val destination=project.trimEnd('/')+(if(folder.isEmpty())"" else "/$folder")
+        val importing=importState.optString("state")=="copying"
+        val wanted=folder+"\n"+query+"\n"+(if(importState.optString("state")=="done") importState.optLong("at") else 0L)
         LaunchedEffect(wanted,busy) { if(!busy&&sent!=wanted){delay(200);if(!a.busy()){sent=wanted;a.workspace("files",request("folder" to folder,"query" to query))}} }
         LaunchedEffect(busy,creating,file.toString()) {
             if(creating&&!busy){if(file.optBoolean("created"))viewing=true;creating=false;sent=null}
@@ -357,16 +331,20 @@ object WorkbenchUi {
         BackHandler(viewing||folder.isNotEmpty()) {if(viewing)viewing=false else folder=folder.substringBeforeLast('/',"")}
         if(viewing) {
             if(file.has("content")) FileDocument(a,project,file,busy){viewing=false}
-            else Text("Opening file…",Modifier.padding(24.dp))
+            else Loading.Placeholder()
         } else Column(Modifier.fillMaxSize()) {
-            OutlinedTextField(query,{query=it},Modifier.fillMaxWidth().padding(horizontal=16.dp),placeholder={Text("Quick open · fuzzy filename search")},singleLine=true,leadingIcon={Icon(Icons.Default.Search,null)})
-            Row(verticalAlignment=Alignment.CenterVertically) {
-                Text(if(query.isEmpty()) (folder.ifEmpty {"Project files"}) else "Matching files",Modifier.weight(1f).padding(start=16.dp),style=MaterialTheme.typography.labelLarge)
-                TextButton(onClick={newFile=true},enabled=!busy,modifier=Modifier.heightIn(min=48.dp)){Icon(Icons.Default.NoteAdd,null);Text("New file")}
+            OutlinedTextField(query,{query=it},Modifier.fillMaxWidth().padding(horizontal=16.dp),placeholder={Text("Find a file")},singleLine=true,leadingIcon={Icon(Icons.Default.Search,null)})
+            Row(Modifier.fillMaxWidth().padding(start=16.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically) {
+                Text(if(query.isEmpty()) "/$folder" else "Matches",Modifier.weight(1f),style=MaterialTheme.typography.labelLarge,maxLines=1,overflow=TextOverflow.Ellipsis,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                if(importing) Box(Modifier.size(48.dp),contentAlignment=Alignment.Center){Loading.Spinner()}
+                else IconButton(onClick={PhoneImport.pick(a,destination)},enabled=!busy){Icon(Icons.Default.FileUpload,"Import from phone")}
+                IconButton(onClick={newFile=true},enabled=!busy){Icon(Icons.AutoMirrored.Filled.NoteAdd,"New file")}
             }
-            LazyColumn(Modifier.weight(1f)) {
+            if(listing.isEmpty()&&(busy||sent!=wanted)) Loading.Placeholder(modifier=Modifier.weight(1f))
+            else LazyColumn(Modifier.weight(1f)) {
+                if(listing.isEmpty()) item {Text(if(query.isEmpty()) "Empty folder" else "No matching files",Modifier.padding(24.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)}
                 items(listing,key={it.getString("path")}) { row -> val path=row.getString("path");val dir=row.getBoolean("directory")
-                    ListItem(headlineContent={Text(if(query.isEmpty())path.substringAfterLast('/') else path,maxLines=2)},leadingContent={Icon(if(dir)Icons.Default.Folder else Icons.Default.Description,null)},trailingContent={if(dir)Icon(Icons.Default.ChevronRight,null)},modifier=Modifier.clickable(enabled=!busy){if(dir)folder=path else {viewing=true;a.save("workspace:file","");a.workspace("file",request("path" to path))}})
+                    ListItem(headlineContent={Text(if(query.isEmpty())path.substringAfterLast('/') else path,maxLines=2)},leadingContent={Icon(if(dir)Icons.Default.Folder else Icons.Default.Description,null,tint=if(dir)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)},modifier=Modifier.clickable(enabled=!busy){if(dir)folder=path else {viewing=true;a.save("workspace:file","");a.workspace("file",request("path" to path))}})
                 }
             }
         }
@@ -374,7 +352,6 @@ object WorkbenchUi {
             var name by remember {mutableStateOf("")}
             val valid=name.isNotBlank()&&name!="."&&name!=".."&&name.none {it=='/'||it=='\\'||it=='\u0000'}
             AlertDialog(onDismissRequest={newFile=false},title={Text("New file")},text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
-                Text("Create in ${folder.ifEmpty {"project root"}}. Existing files are never overwritten.")
                 OutlinedTextField(name,{name=it},label={Text("File name")},singleLine=true,isError=name.isNotEmpty()&&!valid)
             }},dismissButton={TextButton(onClick={newFile=false}){Text("Cancel")}},confirmButton={Button(onClick={
                 a.save("workspace:file","");creating=true;newFile=false
@@ -439,7 +416,7 @@ object WorkbenchUi {
                         IconButton(onClick={if(dirty)leaving=true else close()}){Icon(Icons.AutoMirrored.Filled.ArrowBack,"Back to files")}
                         Column(Modifier.weight(1f)){
                             Text(path.substringAfterLast('/'),maxLines=1,overflow=TextOverflow.Ellipsis)
-                            Text(if(a.editorSavePending(path,project))"Saving…" else if(dirty)"Unsaved draft" else if(editing)"Saved" else "Read only",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            if(dirty||a.editorSavePending(path,project)) Text(if(a.editorSavePending(path,project))"Saving…" else "Unsaved",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.primary)
                         }
                         IconButton(onClick={editorTools=!editorTools}){Icon(Icons.Default.Tune,"Editor options")}
                         if(editing) TextButton(onClick={saveFile()},enabled=dirty&&!busy){Text("Save")}
@@ -448,7 +425,6 @@ object WorkbenchUi {
                     if(markdown) Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
                         FilterChip(selected=!preview,onClick={preview=false;editing=true},label={Text("Edit")})
                         FilterChip(selected=preview,onClick={preview=true},label={Text("Preview")})
-                        if(preview) Text("Current draft",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if(editorTools) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
                         Text(path,Modifier.padding(horizontal=16.dp),style=MaterialTheme.typography.labelSmall)
@@ -542,7 +518,7 @@ object WorkbenchUi {
                     )
                 }
             }
-            if(lspSupported&&!preview)Text(languageStatus,Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=4.dp),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=2,overflow=TextOverflow.Ellipsis)
+            if(lspSupported&&!preview&&languageStatus!="TypeScript ready")Text(languageStatus,Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=4.dp),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=2,overflow=TextOverflow.Ellipsis)
         }
         pendingLink?.let { target->
             val uri=remember(target) {
@@ -604,7 +580,7 @@ object WorkbenchUi {
                 }
             }
         }
-        if(commit) AlertDialog(onDismissRequest={commit=false},title={Text("Commit staged changes")},text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)){Text("${staged.size} staged files. Local commit only; no push.");OutlinedTextField(message,{message=it;a.save("commitDraft",it)},label={Text("Commit message")},minLines=2)}},dismissButton={TextButton(onClick={commit=false}){Text("Cancel")}},confirmButton={Button(onClick={a.workspace("commit",request("message" to message));commit=false},enabled=message.isNotBlank()&&!busy){Text("Commit")}})
+        if(commit) AlertDialog(onDismissRequest={commit=false},title={Text("Commit ${staged.size} ${if(staged.size==1)"file" else "files"}")},text={OutlinedTextField(message,{message=it;a.save("commitDraft",it)},label={Text("Message")},minLines=2)},dismissButton={TextButton(onClick={commit=false}){Text("Cancel")}},confirmButton={Button(onClick={a.workspace("commit",request("message" to message));commit=false},enabled=message.isNotBlank()&&!busy){Text("Commit")}})
     }
 
     @Composable private fun DiffPreview(diff:String,modifier:Modifier) {
@@ -659,8 +635,8 @@ object WorkbenchUi {
         var public by remember {mutableStateOf(false)}
         var confirm by remember {mutableStateOf(false)}
         AlertDialog(onDismissRequest=close,title={Text(if(confirm)"Create remote and push?" else "Publish to GitHub")},text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
-            if(confirm) {Text("${if(public)"PUBLIC" else "PRIVATE"} repository: $name");Text("This creates a GitHub repository, adds origin and pushes committed history. Public history is visible to everyone. Uncommitted files are not pushed. This requires a first local commit and your own gh login.")}
-            else {OutlinedTextField(name,{name=it},label={Text("Repository name or owner/name")},singleLine=true);Row(verticalAlignment=Alignment.CenterVertically){Switch(public,{public=it});Text(if(public)"Public" else "Private",Modifier.padding(start=12.dp))};Text("Private by default. Review committed history for secrets before publishing.")}
+            if(confirm) Text("Creates a ${if(public)"public" else "private"} GitHub repository $name and pushes your commits.${if(public)" Anyone can see public history." else ""}")
+            else {OutlinedTextField(name,{name=it},label={Text("Repository name or owner/name")},singleLine=true);Row(verticalAlignment=Alignment.CenterVertically){Switch(public,{public=it});Text(if(public)"Public" else "Private",Modifier.padding(start=12.dp))}}
         }},dismissButton={TextButton(onClick=close){Text("Cancel")}},confirmButton={Button(onClick={if(confirm){a.workspace("publish",request("name" to name,"visibility" to if(public)"public" else "private"));close()}else confirm=true},enabled=name.isNotBlank()&&!busy){Text(if(confirm)"Create & push" else "Review")}})
     }
 

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -23,11 +24,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.NoteAdd
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -38,7 +41,6 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -105,7 +107,10 @@ internal object FolderBrowserUi {
         val showDocument = !picking && file != null
         val target = filePath.ifEmpty { path }
         val operation = if (filePath.isEmpty()) "browse" else "runtime-file"
-        val requestKey = "$operation:$target:$reload"
+        val importState = remember(a.prefs.getString(PhoneImport.STATE, "")) { json(a.prefs.getString(PhoneImport.STATE, "") ?: "") }
+        val importing = importState.optString("state") == "copying"
+        val imported = if (importState.optString("state") == "done" && importState.optString("destination") == path) importState.optLong("at") else 0L
+        val requestKey = "$operation:$target:$reload:$imported"
         val error = a.prefs.getString("lastError", "") ?: ""
         val entries = remember(listingRaw, picking) {
             val rows = listing.optJSONArray("entries")
@@ -194,7 +199,6 @@ internal object FolderBrowserUi {
         if (showDocument) {
             Scaffold(modifier = Modifier.imePadding()) { padding ->
                 Column(Modifier.fillMaxSize().padding(padding)) {
-                    if (busy) LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
                     if (error.isNotEmpty() && !busy) Failure(error, null) {
                         a.prefs.edit().remove("lastError").apply()
                     }
@@ -210,14 +214,18 @@ internal object FolderBrowserUi {
             modifier = Modifier.imePadding(),
             topBar = {
                 TopAppBar(
-                    title = { Text(if (picking) "Open folder" else "Runtime files", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    title = { Text(if (picking) "Open folder" else "Debian files", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     navigationIcon = {
                         IconButton(onClick = ::back, modifier = Modifier.size(48.dp)) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, if (filePath.isNotEmpty()) "Back to folder" else if (parent != null) "Back to parent folder" else "Close file browser")
                         }
                     },
                     actions = {
-                        TextButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (picking) "Cancel" else "Close") }
+                        Loading.BarAction(busy || importing) {
+                            IconButton(onClick = { reload++ }) { Icon(Icons.Default.Refresh, "Refresh folder") }
+                        }
+                        if (picking) TextButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+                        else IconButton(onClick = close) { Icon(Icons.Default.Close, "Close files") }
                     }
                 )
             },
@@ -228,97 +236,58 @@ internal object FolderBrowserUi {
                         enabled = hasListing && !busy && filePath.isEmpty(),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
                     ) { Text("Choose this folder") }
-                    Text(
-                        "Not a Git repository? You can choose whether to initialize it next.",
-                        Modifier.padding(top = 8.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
         ) { padding ->
             Column(Modifier.fillMaxSize().padding(padding)) {
-                Text(
-                    "Workbench’s Debian filesystem · not Android root",
-                    Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     FilterChip(
                         selected = path == "/", onClick = { navigate("/") }, enabled = !busy,
-                        label = { Text("Root /") }, modifier = Modifier.heightIn(min = 48.dp)
+                        label = { Text("/") }, modifier = Modifier.heightIn(min = 48.dp)
                     )
                     FilterChip(
                         selected = path == "/root", onClick = { navigate("/root") }, enabled = !busy,
-                        label = { Text("Home /root") }, modifier = Modifier.heightIn(min = 48.dp)
+                        label = { Text("Home") }, modifier = Modifier.heightIn(min = 48.dp)
                     )
-                }
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TextButton(onClick = { entryName = ""; creating = "folder" }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Icon(Icons.Default.CreateNewFolder, null, Modifier.size(20.dp))
-                        Text("New folder", Modifier.padding(start = 6.dp))
+                    Spacer(Modifier.weight(1f))
+                    if (!picking) IconButton(onClick = { PhoneImport.pick(a, path) }, enabled = !busy && !importing && hasListing) {
+                        Icon(Icons.Default.FileUpload, "Import from phone")
                     }
-                    if (!picking) TextButton(onClick = { entryName = ""; creating = "file" }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Icon(Icons.Default.Description, null, Modifier.size(20.dp))
-                        Text("New file", Modifier.padding(start = 6.dp))
+                    IconButton(onClick = { entryName = ""; creating = "folder" }, enabled = !busy) {
+                        Icon(Icons.Default.CreateNewFolder, "New folder")
+                    }
+                    if (!picking) IconButton(onClick = { entryName = ""; creating = "file" }, enabled = !busy) {
+                        Icon(Icons.AutoMirrored.Filled.NoteAdd, "New file")
                     }
                 }
                 Breadcrumbs(path, busy, ::navigate)
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        if (picking) "Folders" else "Folders and files", Modifier.weight(1f).padding(start = 8.dp),
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                    IconButton(onClick = { reload++ }, enabled = !busy, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Default.Refresh, "Refresh folder")
-                    }
-                }
-                if (busy) {
-                    LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
-                    Text(
-                        if (sent != requestKey) "Waiting for the current command…" else if (filePath.isNotEmpty()) "Opening file…" else "Loading folder…",
-                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall
-                    )
-                }
                 if (error.isNotEmpty() && !busy) Failure(error, { reload++ }) {
                     a.prefs.edit().remove("lastError").apply()
                 }
                 if (filePath.isNotEmpty()) {
-                    Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(if (error.isNotEmpty() && !busy) "File could not be opened" else "Opening file…", style = MaterialTheme.typography.titleMedium)
-                        SelectionContainer { Text(filePath, style = MaterialTheme.typography.bodySmall) }
-                        TextButton(onClick = ::closeFile, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back to folder") }
-                    }
+                    if (error.isNotEmpty() && !busy) TextButton(onClick = ::closeFile, modifier = Modifier.padding(horizontal = 16.dp).heightIn(min = 48.dp)) { Text("Back to folder") }
+                    else Loading.Placeholder(modifier = Modifier.weight(1f))
                 } else if (hasListing) {
                     LazyColumn(
                         modifier = Modifier.weight(1f), state = listState,
                         contentPadding = PaddingValues(bottom = 24.dp)
                     ) {
                         if (entries.isEmpty()) item {
-                            Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Default.Folder, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
-                                Text(if (picking) "No folders here" else "This folder is empty", style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    if (picking) "You can choose this folder, go up, or use a starting point above." else "Go up or use a starting point above to keep browsing.",
-                                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            Text(if (picking) "No folders here" else "Empty folder", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         items(entries, key = { it.path }) { entry ->
                             ListItem(
                                 headlineContent = { Text(entry.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                                supportingContent = { Text(if (entry.directory) "Folder" else "Open as text", style = MaterialTheme.typography.bodySmall) },
-                                leadingContent = { Icon(if (entry.directory) Icons.Default.Folder else Icons.Default.Description, null) },
-                                trailingContent = { Icon(Icons.Default.ChevronRight, null) },
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(enabled = !busy) {
+                                leadingContent = { Icon(if (entry.directory) Icons.Default.Folder else Icons.Default.Description, null, tint = if (entry.directory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) },
+                                trailingContent = if (entry.directory) { { Icon(Icons.Default.ChevronRight, null) } } else null,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = !busy) {
                                     if (entry.directory) navigate(entry.path) else filePath = entry.path
                                 }
                             )
                         }
                     }
-                } else if (!busy && error.isEmpty()) {
-                    Text("Opening folder…", Modifier.padding(24.dp), style = MaterialTheme.typography.bodyMedium)
+                } else if (error.isEmpty()) {
+                    Loading.Placeholder(modifier = Modifier.weight(1f))
                 }
             }
         }

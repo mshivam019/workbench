@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Import files from phone storage into any Debian folder from Files or Debian files. Copies never overwrite existing files or follow links outside Debian.
+- Home's terminal button and the Terminals screen start either a Debian shell or a saved SSH host.
+- Use one wavy circular spinner for all loading: app bar, centered placeholder or inline. Remove flat and linear progress bars.
+- Shorten helper text across Home, Files, Chat, SSH, Tools and dialogs. The terminal header shows only its title, Copy and End, with status only while connecting or ending.
+
 ## 1.1.1 — 2026-10-30
 
 - Fix the recipient-side Sora rebuild recipe by aligning Android plugin and SDK versions across the app and included library projects. A changed editor string was verified in the rebuilt APK.

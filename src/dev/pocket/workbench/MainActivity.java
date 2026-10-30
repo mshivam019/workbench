@@ -64,7 +64,7 @@ public final class MainActivity extends ComponentActivity {
     }
     @Override protected void onPause(){flushEditorDraft();if(registered){unregisterReceiver(updates);registered=false;}super.onPause();}
     @Override protected void onSaveInstanceState(Bundle state){flushEditorDraft();super.onSaveInstanceState(state);}
-    @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){super.onActivityResult(requestCode,resultCode,data);ChatAttachments.onActivityResult(this,requestCode,resultCode,data);}
+    @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){super.onActivityResult(requestCode,resultCode,data);if(!PhoneImport.onActivityResult(this,requestCode,resultCode,data))ChatAttachments.onActivityResult(this,requestCode,resultCode,data);}
     String project(){return prefs.getString("project","");}
     boolean busy(){return !prefs.getString("pending","").isEmpty();}
     void message(String value){new AlertDialog.Builder(this).setMessage(value).setPositiveButton("OK",null).show();}
@@ -109,7 +109,7 @@ public final class MainActivity extends ComponentActivity {
     }
     void terminal(){
         if(!new AppRuntime(this).ready()){message("Install the Workbench runtime first.");return;}
-        startActivity(new Intent(this,TerminalActivity.class).putExtra("project",project().isEmpty()?HOME:project()));
+        startActivity(new Intent(this,TerminalActivity.class).putExtra("project",project().isEmpty()?HOME:project()).putExtra("title",project().isEmpty()?"Debian shell":project().substring(project().lastIndexOf('/')+1)));
     }
     void terminalCommand(String key,String title,String command){
         if(!new AppRuntime(this).ready()){message("Install the Workbench runtime first.");return;}

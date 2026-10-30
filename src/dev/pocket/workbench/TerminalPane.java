@@ -145,16 +145,21 @@ final class TerminalPane extends LinearLayout {
         }
         holder = existing;
         LinearLayout top = new LinearLayout(context);
-        if (back != null) top.addView(button("Back", back), new LinearLayout.LayoutParams(0, -2, 1));
-        top.addView(button("Copy screen", () -> {
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        if (back != null) top.addView(icon(R.drawable.ic_arrow_back, "Back", back), new LinearLayout.LayoutParams(dp(48), dp(48)));
+        TextView heading = new TextView(context);
+        heading.setText(title); heading.setTextColor(chrome[1]); heading.setTextSize(16); heading.setSingleLine(true);
+        heading.setEllipsize(android.text.TextUtils.TruncateAt.END); heading.setPadding(dp(back != null ? 4 : 12), 0, dp(8), 0);
+        top.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+        top.addView(icon(R.drawable.ic_content_copy, "Copy screen", () -> {
             String text = holder.session.rows(0, holder.session.rowCount() - 1);
             context.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("terminal", text));
             Toast.makeText(context, "Screen copied", Toast.LENGTH_SHORT).show();
-        }), new LinearLayout.LayoutParams(0, -2, 1));
-        top.addView(button("End session", this::endSession), new LinearLayout.LayoutParams(0, -2, 1));
+        }), new LinearLayout.LayoutParams(dp(48), dp(48)));
+        top.addView(icon(R.drawable.ic_power, "End session", this::endSession), new LinearLayout.LayoutParams(dp(48), dp(48)));
         addView(top);
         status = new TextView(context);
-        status.setTextColor(chrome[2]); status.setTextSize(12); status.setPadding(dp(8), dp(4), dp(8), dp(8)); addView(status);
+        status.setTextColor(chrome[2]); status.setTextSize(12); status.setPadding(dp(12), 0, dp(12), dp(6)); status.setVisibility(GONE); addView(status);
         fontPixels = dp(13);
         terminal = new GhosttyTerminalView(context, new GhosttyTerminalView.Client() {
             public boolean readControlKey() { boolean pressed = controlArmed; controlArmed = false; if (control != null) control.setText("Ctrl"); return pressed; }
@@ -166,7 +171,7 @@ final class TerminalPane extends LinearLayout {
             public void onSingleTapUp(MotionEvent event) { showKeyboard(); }
         });
         terminal.setFocusable(true); terminal.setFocusableInTouchMode(true);
-        terminal.setContentDescription(chat ? title + " interactive CLI terminal" : "Phone local libghostty terminal");
+        terminal.setContentDescription(chat ? title + " terminal" : "Terminal");
         terminal.setTextSize(fontPixels); terminal.setTypeface(TerminalFonts.get(context));
         terminal.setTapHandler(this::openLink);
         addView(terminal, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -194,6 +199,13 @@ final class TerminalPane extends LinearLayout {
         Button b = new Button(getContext()); b.setText(label); b.setTextSize(12); b.setAllCaps(false); b.setTextColor(chrome[1]); b.setMinHeight(dp(48));
         b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(chrome[3])); b.setOnClickListener(v -> action.run()); return b;
     }
+    private ImageButton icon(int drawable, String description, Runnable action) {
+        ImageButton b = new ImageButton(getContext()); b.setImageResource(drawable); b.setContentDescription(description);
+        b.setImageTintList(android.content.res.ColorStateList.valueOf(chrome[1]));
+        android.util.TypedValue ripple = new android.util.TypedValue();
+        getContext().getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, ripple, true);
+        b.setBackgroundResource(ripple.resourceId); b.setOnClickListener(v -> action.run()); return b;
+    }
     private ImageButton keyboardButton() {
         keyboardControl = new ImageButton(getContext()); keyboardControl.setImageResource(R.drawable.ic_keyboard); keyboardControl.setContentDescription("Show or hide keyboard");
         keyboardControl.setImageTintList(android.content.res.ColorStateList.valueOf(chrome[1])); keyboardControl.setBackgroundTintList(android.content.res.ColorStateList.valueOf(chrome[3]));
@@ -215,11 +227,11 @@ final class TerminalPane extends LinearLayout {
         }).show(); return true;
     }
     private void updateStatus() {
-        String value = !holder.session.isRunning() ? "Session ended · libghostty · " + displayTitle : holder.session.isFinishing() ? "Ending session · waiting for process exit · " + displayTitle : holder.transport.isConnected() ? "Phone local · libghostty · " + displayTitle : "Connecting to phone runtime · libghostty · " + displayTitle;
-        if (!value.equals(lastStatus)) { lastStatus = value; status.setText(value); }
+        String value = !holder.session.isRunning() ? "Session ended" : holder.session.isFinishing() ? "Ending session…" : holder.transport.isConnected() ? "" : "Connecting…";
+        if (!value.equals(lastStatus)) { lastStatus = value; status.setText(value); status.setVisibility(value.isEmpty() ? GONE : VISIBLE); }
     }
     private void endSession() {
-        new AlertDialog.Builder(getContext()).setTitle("End this terminal session?").setMessage("This closes its PTY and may interrupt an active CLI response. The conversation stays in the CLI's history. Switching views keeps the session open while the app process lives.")
+        new AlertDialog.Builder(getContext()).setTitle("End this session?").setMessage("Stops the shell and anything running in it.")
             .setNegativeButton("Cancel", null).setPositiveButton("End session", (d, w) -> endOwnedSession(sessionKey, holder)).show();
     }
 }

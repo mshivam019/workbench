@@ -10,6 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -63,11 +64,11 @@ internal object GithubCloneUi {
                 IconButton(onClick = { if (selected != null && !busy) selected = null else close() }) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
                 }
+            }, actions = {
+                Loading.BarAction(busy) { if (selected == null) IconButton(onClick = { loadPage = 1 }, enabled = loadPage == 0) { Icon(Icons.Default.Refresh, "Refresh repositories") } }
             })
         }) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (busy) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
-                Text("Uses GitHub CLI's signed-in phone account, including accessible private, organization and collaborator repositories.", style = MaterialTheme.typography.bodySmall)
                 if (error.isNotEmpty()) {
                     Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     if (selected == null) TextButton(onClick = { loadPage = if (page == 0) 1 else expectedPage }, enabled = !busy) { Text("Retry") }
@@ -76,26 +77,23 @@ internal object GithubCloneUi {
                 if (repository != null) {
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(repository.getString("fullName"), style = MaterialTheme.typography.titleLarge)
-                        Text("Downloads this repository into Workbench's private Debian filesystem. Existing folders are never overwritten.")
-                        OutlinedTextField(folder, { folder = it }, label = { Text("Local folder name") }, singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
-                        Text("/root/GitHub/${folder.trim()}", style = MaterialTheme.typography.bodySmall)
+                        OutlinedTextField(folder, { folder = it }, label = { Text("Folder name") }, supportingText = { Text("/root/GitHub/${folder.trim()}") }, singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
                         Button(onClick = {
                             a.workspace("github-clone", JSONObject().put("fullName", repository.getString("fullName")).put("folder", folder.trim()))
                         }, enabled = !busy && folder.isNotBlank(), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Clone and open project") }
-                        if (busy) Text("The clone continues if you leave this screen. It opens as a project when finished.", style = MaterialTheme.typography.bodySmall)
                     }
                 } else {
                     OutlinedTextField(query, { query = it }, label = { Text("Search loaded repositories") }, leadingIcon = { Icon(Icons.Default.Search, null) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
+                    if (rows.isEmpty() && busy) Loading.Placeholder(modifier = Modifier.weight(1f))
+                    else LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
                         val filtered = rows.filter { it.optString("fullName").contains(query.trim(), ignoreCase = true) || it.optString("description").contains(query.trim(), ignoreCase = true) }
                         items(filtered, key = { it.getString("fullName") }) { row ->
                             ListItem(headlineContent = { Text(row.getString("fullName")) }, supportingContent = {
                                 Text((if (row.optBoolean("private")) "Private" else "Public") + row.optString("description").takeIf { it.isNotBlank() && it != "null" }?.let { " · $it" }.orEmpty())
                             }, modifier = Modifier.clickable(enabled = !busy && loadPage == 0) { selected = row; folder = row.getString("name") })
                         }
-                        if (filtered.isEmpty() && !busy) item { Text(if (rows.isEmpty()) "No repositories loaded. Sign in to GitHub CLI in Tools if needed." else "No match in the loaded repositories.", Modifier.padding(vertical = 12.dp)) }
-                        if (more) item { OutlinedButton(onClick = { loadPage = page + 1 }, enabled = !busy && loadPage == 0, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Load more repositories") } }
-                        item { TextButton(onClick = { loadPage = 1 }, enabled = !busy && loadPage == 0) { Text("Refresh repositories") } }
+                        if (filtered.isEmpty() && !busy) item { Text(if (rows.isEmpty()) "No repositories. Sign in to GitHub CLI in Tools." else "No matches.", Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        if (more) item { OutlinedButton(onClick = { loadPage = page + 1 }, enabled = !busy && loadPage == 0, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Load more") } }
                     }
                 }
             }

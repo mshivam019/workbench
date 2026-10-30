@@ -110,7 +110,7 @@ internal object AttachmentsUi {
                             PreviewData(text = String(content, 0, minOf(content.size, 32768), Charsets.UTF_8),
                                 note = if (content.size > 32768) "Preview shows the first 32 KiB. The full private copy will be attached." else "")
                         }
-                        else -> PreviewData(note = "No inline preview for this file type. The selected private copy is attached; the CLI will report unsupported formats rather than skip them.")
+                        else -> PreviewData(note = "No preview for this file type.")
                     }
                 } catch (error: Exception) {
                     PreviewData(note = "Preview unavailable: ${error.message ?: error.javaClass.simpleName}")
@@ -123,9 +123,8 @@ internal object AttachmentsUi {
             text = {
                 Column(Modifier.fillMaxWidth().heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("${size(entry.optLong("size"))} · $mime", style = MaterialTheme.typography.labelMedium)
-                    SelectionContainer { Text(path, style = MaterialTheme.typography.labelSmall) }
                     val data = preview
-                    if (data == null) CircularProgressIndicator(Modifier.size(24.dp))
+                    if (data == null) Loading.Spinner(size = 32.dp)
                     data?.bitmap?.let { bitmap ->
                         Image(bitmap.asImageBitmap(), entry.optString("name"), Modifier.fillMaxWidth().heightIn(max = 320.dp), contentScale = ContentScale.Fit)
                     }

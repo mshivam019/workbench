@@ -258,13 +258,14 @@ internal object ChatUi {
                     Icon(Icons.Default.AddComment, "New chat")
                 }
             }
-            if (handoff || syncing) Text(
-                if (running) "Waiting for the native reply before switching to the same CLI conversation…"
-                else if (terminalMode) "Waiting for the CLI to exit before syncing this conversation…"
-                else "Syncing this CLI's conversation…",
-                Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            if (handoff || syncing) Row(
+                Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Loading.Spinner(size = 16.dp)
+                Text(if (running) "Finishing reply…" else if (terminalMode) "Waiting for the CLI to exit…" else "Syncing conversation…",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (syncError.isNotBlank() && !terminalMode) Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically
             ) {
@@ -302,7 +303,6 @@ internal object ChatUi {
                         Column(Modifier.padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Icon(Icons.Default.Forum, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.primary)
                             Text("What are we working on?", style = MaterialTheme.typography.headlineSmall)
-                            Text("Choose a CLI and one of its models, then review the agent's changes before committing.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     items(history, key = { it.optString("id") }) { message ->
@@ -361,7 +361,7 @@ internal object ChatUi {
                             Icon(Icons.Default.ExpandMore, null, Modifier.size(18.dp))
                         }
                         if (loadingCatalog || loadingInventory || copyingAttachments || syncing || handoff || running)
-                            CircularProgressIndicator(Modifier.padding(horizontal = 4.dp).size(16.dp), strokeWidth = 2.dp)
+                            Loading.Spinner(Modifier.padding(horizontal = 4.dp), size = 18.dp)
                     }
                 }
             }
@@ -396,7 +396,6 @@ internal object ChatUi {
                         }
                     }
                 }
-                if (choice != null && thinkingLevels.isEmpty()) Text(if (needsCapabilityRefresh) "Refresh the saved catalog to load reasoning options." else "This CLI reports no selectable reasoning levels for this model.", style = MaterialTheme.typography.labelSmall)
             }
         )
         if (terminalConfirm) AlertDialog(
@@ -404,9 +403,8 @@ internal object ChatUi {
             title = { Text("Open ${engineName(engine)} terminal?") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("${engineName(engine)} · ${choice?.name ?: selectedModel} · ${thinkingLevel.ifBlank { "CLI default reasoning" }}")
-                    Text("Switch to the actual CLI using this same conversation and configured account. Any native reply finishes first. Provider usage charges may apply.")
-                    Text("Switching back to Native chat closes the CLI, waits for it to exit, and imports its real conversation history. If the CLI may still be working, you can wait or explicitly stop it and switch.")
+                    Text("${engineName(engine)} · ${choice?.name ?: selectedModel}")
+                    Text("Continues this conversation in the real CLI. Switching back imports its history.")
                 }
             },
             confirmButton = {
@@ -440,7 +438,7 @@ internal object ChatUi {
                 AttachmentsUi.Review(androidx.compose.ui.platform.LocalContext.current, attachments)
             }
             if (!user && status == "streaming") Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                Loading.Spinner(size = 16.dp)
                 Text(message.optString("toolStatus").ifBlank { "Running…" }, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             val error = message.optString("error")
@@ -472,38 +470,31 @@ internal object ChatUi {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("CLI & model", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                        IconButton(onClick = onRefresh, enabled = !busy) { Icon(Icons.Default.Refresh, "Refresh installed CLIs and model catalog") }
+                        Loading.BarAction(loading) { IconButton(onClick = onRefresh, enabled = !busy) { Icon(Icons.Default.Refresh, "Refresh installed CLIs and model catalog") } }
                         IconButton(onClick = onClose) { Icon(Icons.Default.Close, "Close model chooser") }
                     }
-                    Text("1. Choose an installed CLI", style = MaterialTheme.typography.labelLarge)
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         installedEngines.forEach { (id, name) -> FilterChip(selected = id == engine, onClick = { onEngine(id) }, label = { Text(name) }) }
                     }
-                    if (inventoryMessage.isNotBlank()) Text(inventoryMessage, style = MaterialTheme.typography.bodySmall)
+                    if (inventoryMessage.isNotBlank() && !loading) Text(inventoryMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (installedEngines.isEmpty() && !loading) Text("No installed CLIs to choose. Install one in Tools, then refresh.", style = MaterialTheme.typography.bodyMedium)
-                    Text(if (engine.isBlank()) "2. Select an installed CLI to choose its model" else "2. Choose from ${engineName(engine)}'s catalog", style = MaterialTheme.typography.labelLarge)
-                    OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Search providers and models") }, leadingIcon = { Icon(Icons.Default.Search, null) })
-                    if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    if (catalogStatus.isNotBlank()) Text(catalogStatus, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (!loading && (setup.isNotBlank() || refreshError.isNotBlank())) Text(setup.ifBlank { "Last refresh failed: $refreshError" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                    val detail = catalog.optString("detail")
-                    if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodySmall, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                    OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, placeholder = { Text("Search models") }, leadingIcon = { Icon(Icons.Default.Search, null) })
+                    if (!loading && (setup.isNotBlank() || refreshError.isNotBlank())) Text(setup.ifBlank { "Refresh failed: $refreshError" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     settings()
-                    if (!available && !loading && setup.isBlank() && refreshError.isBlank()) Text("No verified native catalog is available yet. Refresh to read this CLI's models.", style = MaterialTheme.typography.bodyMedium)
-                    LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        if (!loading && matching.isEmpty()) item {
-                            Text(if (query.isNotBlank()) "No models match this search." else "No selectable models were returned by this CLI. No model IDs are guessed.", Modifier.padding(vertical = 16.dp), style = MaterialTheme.typography.bodyMedium)
+                    if (loading && matching.isEmpty()) Loading.Placeholder(modifier = Modifier.weight(1f))
+                    else LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (matching.isEmpty()) item {
+                            Text(if (query.isNotBlank()) "No matching models" else if (!available && setup.isBlank() && refreshError.isBlank()) "Refresh to load models" else "No models", Modifier.padding(vertical = 16.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         items(matching, key = { it.id }) { model ->
                             val enabled = available && model.available && !busy
                             ListItem(
                                 headlineContent = { Text(model.name, color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant) },
-                                supportingContent = { Column {
-                                    Text(model.provider + " · " + model.id, style = MaterialTheme.typography.bodySmall)
-                                    if (!model.available) Text("Unavailable for this account", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
-                                    else if (model.auth.contains("unverified")) Text("Account access not checked", style = MaterialTheme.typography.labelSmall)
-                                    if (model.id == catalog.optString("defaultModel")) Text("CLI default", style = MaterialTheme.typography.labelSmall)
-                                } },
+                                supportingContent = {
+                                    Text((if (!model.available) "Unavailable · " else "") + model.provider + if (model.id == catalog.optString("defaultModel")) " · default" else "",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (model.available) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+                                },
                                 trailingContent = { if (model.id == selected) Icon(Icons.Default.Check, "Selected model", tint = MaterialTheme.colorScheme.primary) },
                                 modifier = Modifier.fillMaxWidth().clickable(enabled = enabled) { onSelect(model.id) },
                                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface)

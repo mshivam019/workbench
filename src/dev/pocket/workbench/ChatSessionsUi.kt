@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,8 +58,7 @@ internal object ChatSessionsUi {
             title = { Text("Resume chat") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Saved $engine conversations in this project. Opening this list does not change the current chat.", style = MaterialTheme.typography.bodySmall)
-                    if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (loading && sessions.isEmpty()) Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { Loading.Spinner(size = 40.dp) }
                     if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                     if (sessions.isEmpty() && !loading && error.isEmpty()) Text("No saved conversations found.")
                     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 340.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -66,18 +66,16 @@ internal object ChatSessionsUi {
                             TextButton(onClick = { a.resumeChat(engine, session.id); onDismiss() }, enabled = canChoose, modifier = Modifier.fillMaxWidth()) {
                                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(session.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                                    if (session.current) Text("Current conversation", style = MaterialTheme.typography.labelSmall)
-                                    if (session.updated.isNotEmpty()) Text(session.updated, style = MaterialTheme.typography.bodySmall)
-                                    Text(session.id, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                                    val meta = listOfNotNull("Current".takeIf { session.current }, session.updated.takeIf { it.isNotEmpty() }).joinToString(" · ")
+                                    if (meta.isNotEmpty()) Text(meta, style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                         }
                     }
-                    Text("Resuming keeps your draft and model. The current chat is archived privately before switching; the CLI's saved history supplies the resumed messages.", style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-            dismissButton = { TextButton(onClick = { a.listChatSessions(engine) }, enabled = canChoose) { Text("Refresh") } }
+            dismissButton = { if (loading) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Loading.Spinner() } else TextButton(onClick = { a.listChatSessions(engine) }, enabled = canChoose) { Text("Refresh") } }
         )
     }
 }
