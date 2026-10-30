@@ -6,7 +6,7 @@
 - Home's terminal button opens the Debian shell directly, offering a menu only when SSH hosts are saved. Home → Sessions shows a live count and lists active terminals and chat CLIs first, then Debian shell and SSH launchers.
 - Fix a crash when opening a project whose saved Terminal view could not be restored; it now falls back to native chat.
 - Tools shows one row per tool with a single action (Install, Sign in or Start). Remove status-check, diagnostics and distribution-detail buttons.
-- Show loaders on the page or modal that is loading: the model picker shows its own spinner while a catalog loads or waits; Changes, Files and Run show theirs. Only Home keeps an app-bar spinner on its refresh action.
+- Use one wavy circular spinner for all loading, shown on the page or modal that is loading: the model picker while a catalog loads or waits, and Changes, Files and Run in their own headers. Only Home keeps a spinner on its refresh action. Remove flat and linear progress bars.
 - Load the picker's model catalog before syncing chat history, so switching CLIs no longer waits 20–40 s per sync before models appear. Refresh stays available and queues a reload.
 - Refresh the Files list as soon as an import finishes.
 - Shorten helper text across Home, Files, Chat, SSH, Tools and dialogs. The terminal header shows only its title, Copy and End, with status only while connecting or ending.
