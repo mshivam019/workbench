@@ -32,7 +32,7 @@ final class ChatNotifications {
     static final String OPEN_CHAT="dev.pocket.workbench.OPEN_CHAT",REPLY_KEY="reply";
     private static final String LIVE_CHANNEL="chatLive",DONE_CHANNEL="chat",ASKED="notificationPermissionAsked";
     private static final String PROMOTED_EXTRA="android.requestPromotedOngoing";
-    private static final int ID=2,PERMISSION_REQUEST=0x4e01,PREVIEW=120,ENDED_LIMIT=16;
+    private static final int ID=2,APPROVAL_ID=3,PERMISSION_REQUEST=0x4e01,PREVIEW=120,ENDED_LIMIT=16;
     private static final Object LOCK=new Object();
     private static final Map<String,Live> LIVE=new HashMap<>();
     private static final LinkedHashSet<String> ENDED=new LinkedHashSet<>();
@@ -40,7 +40,7 @@ final class ChatNotifications {
     private static final class Live {
         final String project,engine;
         final long started=System.currentTimeMillis();
-        String shown;
+        String shown,approvalShown;
         Live(String project,String engine){this.project=project;this.engine=engine;}
     }
 
@@ -64,11 +64,18 @@ final class ChatNotifications {
     static void progress(Context context,String jobId,String project,String engine,ChatStore chat){
         try{
             String status=chat.liveStatus();
+            org.json.JSONObject approval=chat.pendingApproval();
             synchronized(LOCK){
                 if(ENDED.contains(jobId))return;
                 Live live=LIVE.get(jobId);
                 if(live==null){live=new Live(project,engine);LIVE.put(jobId,live);}
                 NotificationManager manager=manager(context);
+                String requestId=approval==null||foreground?null:approval.optString("requestId");
+                if(requestId==null&&live.approvalShown!=null){manager.cancel(project,APPROVAL_ID);live.approvalShown=null;}
+                else if(requestId!=null&&!requestId.equals(live.approvalShown)){
+                    manager.notify(project,APPROVAL_ID,approvalNotification(context,live,jobId,approval));
+                    live.approvalShown=requestId;
+                }
                 if(foreground){
                     if(live.shown!=null){manager.cancel(project,ID);live.shown=null;}
                     return;
@@ -90,6 +97,7 @@ final class ChatNotifications {
             JSONObject job=new JobJournal(context).info(jobId);
             String project=job.getString("project"),engine=job.optString("engine");
             NotificationManager manager=manager(context);
+            manager.cancel(project,APPROVAL_ID);
             if(foreground){manager.cancel(project,ID);return;}
             JSONObject row=null;
             JSONArray history=new JSONArray(context.getSharedPreferences(RuntimeService.PREFS,0).getString(ChatStore.key(project),"[]"));
@@ -162,6 +170,34 @@ final class ChatNotifications {
         }else builder.setProgress(0,0,true);
         return builder.build();
     }
+    /** Asks for an agent's tool approval from outside the app. Allow needs the phone unlocked. */
+    private static Notification approvalNotification(Context context,Live live,String jobId,org.json.JSONObject approval){
+        String title=approval.optString("title","Allow this action?"),detail=approval.optString("detail");
+        Notification publicVersion=new Notification.Builder(context,DONE_CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentTitle("Workbench").setContentText("An agent is waiting for approval").build();
+        Notification.Builder builder=new Notification.Builder(context,DONE_CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_dialog_alert).setContentTitle(title).setContentText(detail)
+            .setStyle(new Notification.BigTextStyle().bigText(detail)).setSubText(name(live.project)+" · "+engineName(live.engine))
+            .setCategory(Notification.CATEGORY_REMINDER).setOngoing(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(publicVersion)
+            .setContentIntent(openIntent(context,live.project,live.engine));
+        String requestId=approval.optString("requestId");
+        builder.addAction(approvalAction(context,live,jobId,requestId,"deny","Deny"));
+        if(approval.optBoolean("session",true))builder.addAction(approvalAction(context,live,jobId,requestId,"always","Always"));
+        builder.addAction(approvalAction(context,live,jobId,requestId,"allow","Allow"));
+        return builder.build();
+    }
+    private static Notification.Action approvalAction(Context context,Live live,String jobId,String requestId,String decision,String label){
+        Intent intent=new Intent(context,ChatApprovalReceiver.class)
+            .setData(new Uri.Builder().scheme("workbench").authority("approval").appendPath(jobId).appendPath(requestId).appendPath(decision).build())
+            .putExtra("project",live.project).putExtra("engine",live.engine).putExtra("turn",jobId).putExtra("request",requestId).putExtra("decision",decision);
+        PendingIntent pending=PendingIntent.getBroadcast(context,0,intent,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+        Notification.Action.Builder action=new Notification.Action.Builder(Icon.createWithResource(context,android.R.drawable.ic_menu_send),label,pending);
+        // Granting a command or edit from the lock screen would let anyone holding the phone approve it.
+        if(Build.VERSION.SDK_INT>=31&&!decision.equals("deny"))action.setAuthenticationRequired(true);
+        return action.build();
+    }
+    static void approvalAnswered(Context context,String project){manager(context).cancel(project,APPROVAL_ID);}
     private static Notification doneNotification(Context context,String project,String engine,String model,String thinkingLevel,String body,String publicText,boolean alert){
         Notification publicVersion=new Notification.Builder(context,DONE_CHANNEL).setSmallIcon(android.R.drawable.stat_notify_chat)
             .setContentTitle("Workbench").setContentText(publicText).build();

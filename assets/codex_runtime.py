@@ -450,7 +450,11 @@ class Session:
                 if data.get("threadId") == thread_id:
                     user_identity(item, data.get("turnId"))
                 if method == "item/started" and kind in ("commandExecution", "fileChange", "mcpToolCall", "webSearch", "dynamicToolCall", "collabToolCall"):
-                    emit({"type": "tool", "name": item.get("tool") or kind})
+                    command = item.get("command")
+                    paths = [change.get("path") for change in item.get("changes", []) if isinstance(change, dict) and isinstance(change.get("path"), str)] if isinstance(item.get("changes"), list) else []
+                    detail = (" ".join(command) if isinstance(command, list) else command if isinstance(command, str)
+                              else ", ".join(paths) if paths else item.get("query") if isinstance(item.get("query"), str) else "")
+                    emit({"type": "tool", "name": item.get("tool") or {"commandExecution": "shell", "fileChange": "edit", "webSearch": "web search"}.get(kind, kind), "detail": detail})
                 if method == "item/started" and kind == "fileChange" and isinstance(item.get("id"), str):
                     proposed[item["id"]] = item.get("changes") if isinstance(item.get("changes"), list) else []
                 if method == "item/completed" and kind == "agentMessage":

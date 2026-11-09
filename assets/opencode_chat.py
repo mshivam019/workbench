@@ -69,6 +69,23 @@ def _validate_model(url, env, project, selected, thinking_level="", rows=None):
     return selected if not thinking_level or variant_separator else selected + "#" + thinking_level
 
 
+def _applied_matches(applied, provider, model, variant):
+    """Whether OpenCode applied the requested model. Without an explicit variant it reports its own default."""
+    return (isinstance(applied, dict) and applied.get("providerID") == provider and applied.get("id") == model
+            and (applied.get("variant") == variant if variant else applied.get("variant") in (None, "", "default")))
+
+
+def _tool_summary(data):
+    """The one argument that says what a tool call does: its command, path, pattern or URL."""
+    if not isinstance(data, dict):
+        return ""
+    for key in ("command", "filePath", "file_path", "path", "pattern", "url", "query", "description"):
+        value = data.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
 class _Events:
     """One live-only subscription; never reconnect or replay an admitted prompt."""
     def __init__(self, url, env, project):
@@ -162,7 +179,7 @@ class Session:
                     reference["variant"] = variant
                 self._post("/model", {"model": reference})
                 applied = self._info().get("model")
-                if applied != reference:
+                if not _applied_matches(applied, provider, ident, variant):
                     raise opencode_runtime.SafeError("OpenCode did not select the exact requested model and variant. No prompt was sent.")
         except BaseException:
             self.close()
@@ -319,6 +336,7 @@ class Session:
             promoted = False
             failed = False
             owned = {self.session}
+            tool_names = {}
             while True:
                 event = events.next()
                 kind = event.get("type")
@@ -364,8 +382,11 @@ class Session:
                     if not isinstance(body.get("text"), str):
                         raise opencode_runtime.SafeError("OpenCode returned an unsupported text snapshot.")
                     emit({"type": "text", "part": {"text": body["text"]}, **identity})
+                elif kind == "session.tool.input.started" and isinstance(body.get("id"), str):
+                    tool_names[body["id"]] = body.get("name") if isinstance(body.get("name"), str) else "tool"
                 elif kind == "session.tool.called":
-                    emit({"type": "tool", "name": body.get("name", body.get("tool", "tool")), "sessionID": self.session})
+                    emit({"type": "tool", "name": tool_names.get(body.get("id"), body.get("name", "tool")),
+                          "detail": _tool_summary(body.get("input")), "sessionID": self.session})
                 elif kind == "session.step.failed":
                     error = body.get("error", {})
                     emit({"type": "error", "error": error.get("message", "OpenCode's native step failed."), "sessionID": self.session})

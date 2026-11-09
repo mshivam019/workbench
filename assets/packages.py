@@ -61,21 +61,35 @@ def valid(source, name):
     return name
 
 
+def depended_on(field_text):
+    """Package names listed in dpkg Depends/Pre-Depends text, ignoring versions, alternatives' order and arch qualifiers."""
+    names = set()
+    for clause in field_text.split(","):
+        for option in clause.split("|"):
+            name = option.strip().split(" ", 1)[0].split(":", 1)[0]
+            if name:
+                names.add(name)
+    return names
+
+
 def apt_installed():
     rows = {}
-    output = run(["dpkg-query", "-W", "-f", "${db:Status-Status}\t${Package}\t${Version}\t${Installed-Size}\t${Priority}\t${binary:Summary}\n"])
+    needed = set()
+    output = run(["dpkg-query", "-W", "-f", "${db:Status-Status}\t${Package}\t${Version}\t${Installed-Size}\t${Priority}\t${binary:Summary}\t${Depends}, ${Pre-Depends}\n"])
     for line in output.splitlines():
-        status, name, version, size, priority, summary = (line.split("\t") + [""] * 6)[:6]
+        status, name, version, size, priority, summary, depends = (line.split("\t") + [""] * 7)[:7]
         if status == "installed":
             rows[name] = {"name": name, "version": version, "size": int(size) * 1024 if size.isdigit() else 0,
                           "priority": priority, "summary": summary}
+            needed |= depended_on(depends) - {name}
     manual = set(run(["apt-mark", "showmanual"]).split())
     # The Debian image marks its own base as manual too; required/important packages and
     # libraries are the system, not something the user asked for.
     picked = [row for name, row in rows.items() if name in manual and row["priority"] not in ("required", "important")
               and not name.startswith("lib")]
     for row in picked:
-        row.update(source="apt", protected=row["name"] in PROTECTED["apt"])
+        # Pulled in by another installed package (for example node-* by npm): hidden until the user filters.
+        row.update(source="apt", protected=row["name"] in PROTECTED["apt"], dependency=row["name"] in needed)
     return sorted(picked, key=lambda row: row["name"]), len(rows)
 
 

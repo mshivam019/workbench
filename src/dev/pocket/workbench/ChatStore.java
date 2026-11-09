@@ -11,7 +11,9 @@ import java.util.Map;
 
 /** A single turn's structured history, published only after its preference commit. */
 final class ChatStore {
-    private static final int MAX_TEXT=512*1024,MAX_PARTS=2048;
+    private static final int MAX_TEXT=512*1024,MAX_PARTS=2048,MAX_TOOLS=100;
+    /** Workbench-only fields of a reply that survive replacing it with the CLI's native history. */
+    private static final String[] CARRIED={"checkpoint","tools"};
     private final SharedPreferences prefs;
     private final String key;
     private final JSONArray history;
@@ -36,14 +38,22 @@ final class ChatStore {
         java.util.HashSet<String> ids=new java.util.HashSet<>(),preservedTurns=new java.util.HashSet<>();
         JSONArray previous=new JSONArray(prefs.getString(key(project),"[]"));
         Map<String,JSONArray> attachmentsByNativeId=new java.util.HashMap<>();
-        // A turn's undo checkpoint follows the native user message that started it onto imported rows.
-        Map<String,JSONObject> checkpointsByUser=new java.util.HashMap<>(),lastAssistantByUser=new java.util.HashMap<>();
+        // A turn's undo checkpoint and tool log follow the native user message that started it onto imported rows.
+        Map<String,JSONObject> carriedByUser=new java.util.HashMap<>(),lastAssistantByUser=new java.util.HashMap<>();
         String userNativeId="";
         for(int n=0;n<previous.length();n++){
             JSONObject row=previous.getJSONObject(n);
             if(!engine.equals(row.optString("engine")))continue;
-            if("user".equals(row.optString("role")))userNativeId=row.optString("nativeId");
-            else if(row.optJSONObject("checkpoint")!=null&&!userNativeId.isEmpty())checkpointsByUser.put(userNativeId,row.getJSONObject("checkpoint"));
+            if("user".equals(row.optString("role"))){userNativeId=row.optString("nativeId");continue;}
+            if(userNativeId.isEmpty())continue;
+            for(String carried:CARRIED){
+                Object value=row.opt(carried);
+                if(value!=null){
+                    JSONObject kept=carriedByUser.get(userNativeId);
+                    if(kept==null)carriedByUser.put(userNativeId,kept=new JSONObject());
+                    kept.put(carried,value);
+                }
+            }
         }
         userNativeId="";
         if(replace&&source.length()>0)ChatArchive.attachments(context,project,engine,result.getString("sessionId"),attachmentsByNativeId);
@@ -74,8 +84,8 @@ final class ChatStore {
             else if(!userNativeId.isEmpty())lastAssistantByUser.put(userNativeId,imported);
         }
         for(Map.Entry<String,JSONObject> entry:lastAssistantByUser.entrySet()){
-            JSONObject checkpoint=checkpointsByUser.get(entry.getKey());
-            if(checkpoint!=null)entry.getValue().put("checkpoint",checkpoint);
+            JSONObject kept=carriedByUser.get(entry.getKey());
+            if(kept!=null)for(String carried:CARRIED)if(kept.has(carried))entry.getValue().put(carried,kept.get(carried));
         }
         for(int n=0;n<previous.length();n++){
             JSONObject row=previous.getJSONObject(n);
@@ -127,7 +137,13 @@ final class ChatStore {
             }else if(type.equals("tool")){
                 String name=event.optString("name","tool").replaceAll("[^a-zA-Z0-9_. -]","");
                 if(name.length()>80)name=name.substring(0,80);
-                assistant.put("toolStatus","Running "+(name.isEmpty()?"tool":name));dirty=true;
+                if(name.isEmpty())name="tool";
+                String detail=event.optString("detail").replaceAll("\\s+"," ").trim();
+                assistant.put("toolStatus","Running "+name+(detail.isEmpty()?"":" · "+clip(detail,60)));
+                JSONArray tools=assistant.optJSONArray("tools");
+                if(tools==null)assistant.put("tools",tools=new JSONArray());
+                if(tools.length()<MAX_TOOLS)tools.put(new JSONObject().put("name",name).put("detail",clip(detail,300)));
+                dirty=true;
             }else if(type.equals("approval")){
                 String requestId=event.getString("requestId");
                 if(requestId.isEmpty()||requestId.length()>128)throw new IOException("The CLI sent an invalid approval request.");
@@ -183,8 +199,15 @@ final class ChatStore {
     }
     /** Short in-flight status for the live notification; never includes reply text. */
     synchronized String liveStatus(){
+        // Tool details (commands, paths) stay out of the notification, which can show on the lock screen.
         String tool=assistant.optString("toolStatus");
-        return !tool.isEmpty()?tool:textLength>0?"Writing reply":"Thinking";
+        int detail=tool.indexOf(" · ");
+        return !tool.isEmpty()?(detail<0?tool:tool.substring(0,detail)):textLength>0?"Writing reply":"Thinking";
+    }
+    /** A copy of the approval the CLI is waiting for, or null. */
+    synchronized JSONObject pendingApproval(){
+        JSONObject approval=assistant.optJSONObject("approval");
+        try{return approval==null?null:new JSONObject(approval.toString());}catch(JSONException invalid){return null;}
     }
     synchronized void flush(){
         if(!dirty||saveFailure!=null)return;

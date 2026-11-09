@@ -266,6 +266,12 @@ class _Output:
                 if not self.message_streamed:
                     self.emit({"type": "text_delta", "text": ("\n\n" if self.texts else "") + text})
                 self.texts.append(text)
+            for part in content:
+                if isinstance(part, dict) and part.get("type") == "tool_use" and isinstance(part.get("name"), str):
+                    data = part.get("input") if isinstance(part.get("input"), dict) else {}
+                    detail = next((data[key] for key in ("command", "file_path", "notebook_path", "pattern", "url", "query", "description")
+                                   if isinstance(data.get(key), str) and data[key].strip()), "")
+                    self.emit({"type": "tool", "name": part["name"], "detail": detail})
             self.message_streamed = False
         elif kind == "system" and frame.get("subtype") == "permission_denied":
             self.approval = True

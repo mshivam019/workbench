@@ -54,6 +54,7 @@ internal object PackagesUi {
         var source by rememberSaveable { mutableStateOf("apt") }
         var query by rememberSaveable { mutableStateOf("") }
         var filter by rememberSaveable { mutableStateOf("") }
+        var showDependencies by rememberSaveable { mutableStateOf(false) }
         var change by remember { mutableStateOf<Change?>(null) }
         val refresh = { if (!a.busy()) a.packagesAction("installed", JSONObject()) }
         BackHandler(onBack = close)
@@ -80,9 +81,13 @@ internal object PackagesUi {
                 }
                 val error = a.prefs.getString("lastError", "").orEmpty()
                 if (tab == 0) {
-                    val rows = remember(installed, filter) {
-                        listOf("apt", "npm", "python").flatMap { installed.optJSONArray(it).objectList() }
-                            .filter { filter.isBlank() || it.optString("name").contains(filter.trim(), true) || it.optString("summary").contains(filter.trim(), true) }
+                    val all = remember(installed) { listOf("apt", "npm", "python").flatMap { installed.optJSONArray(it).objectList() } }
+                    val hidden = all.count { it.optBoolean("dependency") }
+                    val rows = remember(all, filter, showDependencies) {
+                        all.filter { row ->
+                            if (filter.isBlank()) showDependencies || !row.optBoolean("dependency")
+                            else row.optString("name").contains(filter.trim(), true) || row.optString("summary").contains(filter.trim(), true)
+                        }
                     }
                     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         item {
@@ -92,9 +97,13 @@ internal object PackagesUi {
                         if (installed.length() == 0) item {
                             if (busy) Loading.Placeholder("Reading installed packages…") else Text("Refresh to list installed packages.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         } else item {
-                            Text("${installed.optJSONArray("apt").objectList().size} Debian packages you or Workbench added (${installed.optInt("aptTotal")} installed in total), " +
-                                "${installed.optJSONArray("npm").objectList().size} JavaScript globals, ${installed.optJSONArray("python").objectList().size} Python apps.",
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("${all.count { it.optString("source") == "apt" && !it.optBoolean("dependency") }} Debian packages you or Workbench added (${installed.optInt("aptTotal")} installed in total), " +
+                                    "${installed.optJSONArray("npm").objectList().size} JavaScript globals, ${installed.optJSONArray("python").objectList().size} Python apps.",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                if (hidden > 0 && filter.isBlank()) FilterChip(selected = showDependencies, onClick = { showDependencies = !showDependencies },
+                                    label = { Text("Show $hidden pulled in by other packages") })
+                            }
                         }
                         if (installed.has("error")) item { ErrorCard(installed.optString("error")) }
                         if (error.isNotBlank()) item { ErrorCard(error) }

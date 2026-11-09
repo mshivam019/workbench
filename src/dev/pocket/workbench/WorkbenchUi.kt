@@ -157,6 +157,8 @@ object WorkbenchUi {
             val error = a.prefs.getString("lastError", "") ?: ""
             if(error.isNotEmpty()&&project.isNotEmpty()) ErrorCard(error) { a.prefs.edit().remove("lastError").apply() }
             val notice = a.prefs.getString("notice", "") ?: ""
+            // Results such as "Reverted 1 file" are informational; clear them instead of leaving them on every screen.
+            LaunchedEffect(notice) { if (notice.isNotEmpty()) { kotlinx.coroutines.delay(10_000); if (a.prefs.getString("notice", "") == notice) a.prefs.edit().remove("notice").apply() } }
             if(notice.isNotEmpty()) Card(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp)) {
                 Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
                     SelectionContainer(Modifier.weight(1f)) { Text(notice,style=MaterialTheme.typography.bodySmall) }

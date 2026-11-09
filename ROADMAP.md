@@ -8,7 +8,7 @@ Remaining work after the post-1.2.0 batch (see CHANGELOG "Unreleased" for what s
 - **Codex and Claude Code on this phone.** Supported but not installed here. Install, sign-in, catalog and chat still need a device check; sending a prompt may use paid quota.
 - **Antigravity reasoning levels.** If `agy` adds a machine-readable model listing with capabilities, load reasoning levels with the catalog.
 - **Fork pull requests.** PR creation passes only the branch name as head; `owner:branch` forks are not handled.
-- **OpenCode "CLI default" reasoning.** For OpenCode models that list reasoning variants, sending with "CLI default" fails with "OpenCode did not select the exact requested model and variant" (seen on the phone with Flint 40B Free and on a PC with DeepSeek V4.1 Flash Free). Choosing a level works.
+- **Reply extras lost once after opening from a notification.** On the phone, one reply whose approval notification was tapped open (not answered from the app or the notification buttons) finished without its tool log and Undo, although the checkpoint refs were written. Answering from the app or from the notification's Allow button kept both. Cause not found yet.
 - **Approval prompts on the phone for Codex and Claude Code.** Their approval paths were exercised against the real CLIs on a PC; on the phone only OpenCode's was exercised, because Codex and Claude Code are not installed there.
 
 ## Local development

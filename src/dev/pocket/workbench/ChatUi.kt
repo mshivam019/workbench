@@ -10,6 +10,7 @@ import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.rememberScrollState
@@ -325,11 +326,13 @@ internal object ChatUi {
                             Text("What are we working on?", style = MaterialTheme.typography.headlineSmall)
                         }
                     }
-                    items(history, key = { it.optString("id") }) { message ->
+                    itemsIndexed(history, key = { _, it -> it.optString("id") }) { index, message ->
                         val turn = message.optString("id").removeSuffix(":assistant")
+                        val asked = history.getOrNull(index - 1)?.takeIf { it.optString("role") == "user" }?.optString("text").orEmpty()
                         Message(message, onSize = { layoutRevision++ }, onLink = { link = it },
                             onApprove = { requestId, decision -> a.respondApproval(message.optString("engine"), turn, requestId, decision) },
-                            onUndo = if (!busy && !handoff && !running) ({ undo = it }) else null)
+                            onUndo = if (!busy && !handoff && !running) ({ undo = it }) else null,
+                            onRetry = if (asked.isNotBlank()) ({ prompt = asked; a.save("prompt", asked) }) else null)
                     }
                 }
                 if (!follow && history.isNotEmpty()) FilledTonalIconButton(
@@ -359,7 +362,12 @@ internal object ChatUi {
                         }
                         TextField(
                             prompt, { prompt = it; a.save("prompt", it) }, modifier = Modifier.weight(1f),
-                            placeholder = { Text("Message") }, minLines = 1, maxLines = 4,
+                            placeholder = { Text(when {
+                                running -> "Reply in progress…"
+                                syncing || (!historyReady && engineInstalled) -> "Syncing conversation…"
+                                choice == null && engine.isNotBlank() -> "Choose a model below"
+                                else -> "Message"
+                            }) }, minLines = 1, maxLines = 4,
                             colors = TextFieldDefaults.colors(
                                 focusedContainerColor = Color.Transparent,
                                 unfocusedContainerColor = Color.Transparent,
@@ -481,7 +489,7 @@ internal object ChatUi {
         }
     }
 
-    @Composable private fun Message(message: JSONObject, onSize: () -> Unit, onLink: (String) -> Unit, onApprove: (String, String) -> Unit, onUndo: ((JSONObject) -> Unit)?) {
+    @Composable private fun Message(message: JSONObject, onSize: () -> Unit, onLink: (String) -> Unit, onApprove: (String, String) -> Unit, onUndo: ((JSONObject) -> Unit)?, onRetry: (() -> Unit)?) {
         val user = message.optString("role") == "user"
         val status = message.optString("status")
         Column(Modifier.fillMaxWidth().onSizeChanged { onSize() }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -507,6 +515,8 @@ internal object ChatUi {
             }
             val approval = message.optJSONObject("approval")
             if (!user && status == "streaming" && approval != null) Approval(approval, onApprove)
+            val tools = message.optJSONArray("tools").objectList()
+            if (!user && tools.isNotEmpty()) ToolLog(tools)
             val checkpoint = message.optJSONObject("checkpoint")
             if (!user && status != "streaming" && checkpoint != null) {
                 val count = checkpoint.optInt("count")
@@ -522,8 +532,32 @@ internal object ChatUi {
             val error = message.optString("error")
             if (!user && (error.isNotBlank() || status == "error" || status == "interrupted")) {
                 Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium) {
-                    SelectionContainer(Modifier.padding(12.dp)) {
-                        Text(error.ifBlank { if (status == "interrupted") "This run was interrupted. Any partial response is shown above." else "The CLI could not finish this request." }, color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium)
+                    Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = if (onRetry != null) 4.dp else 12.dp)) {
+                        SelectionContainer {
+                            Text(error.ifBlank { if (status == "interrupted") "This run was interrupted. Any partial response is shown above." else "The CLI could not finish this request." }, color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium)
+                        }
+                        // Never resends by itself: the prompt goes back into the composer for review.
+                        if (onRetry != null) TextButton(onClick = onRetry, modifier = Modifier.align(Alignment.End)) { Text("Edit and resend", color = MaterialTheme.colorScheme.onErrorContainer) }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Collapsed list of the tools a reply used, with each call's command, path or URL. */
+    @Composable private fun ToolLog(tools: List<JSONObject>) {
+        var open by remember { mutableStateOf(false) }
+        Column {
+            TextButton(onClick = { open = !open }, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, Modifier.size(18.dp))
+                Text("${tools.size} tool call${if (tools.size == 1) "" else "s"}${if (tools.size >= 100) "+" else ""}", Modifier.padding(start = 4.dp), style = MaterialTheme.typography.labelMedium)
+            }
+            if (open) SelectionContainer {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    tools.forEach { tool ->
+                        Text(tool.optString("name") + tool.optString("detail").takeIf { it.isNotBlank() }?.let { "  $it" }.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
