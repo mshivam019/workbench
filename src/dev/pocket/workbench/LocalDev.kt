@@ -1,10 +1,8 @@
 package dev.pocket.workbench
 
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
-import android.net.Uri
 import android.text.format.DateUtils
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -15,7 +13,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.TravelExplore
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
@@ -335,11 +334,11 @@ internal object LocalDev {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             found.forEach { (port, address) ->
                 val host = if (address == "::1") "[::1]" else "127.0.0.1"
-                AssistChip(onClick = {
-                    try { a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://$host:$port/"))) }
-                    catch (_: ActivityNotFoundException) { a.message("No browser is available.") }
-                }, label = { Text("localhost:$port") }, leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(18.dp)) })
+                AssistChip(onClick = { PreviewActivity.open(a, "http://$host:$port/", a.project()) },
+                    label = { Text("localhost:$port") }, leadingIcon = { Icon(Icons.Default.Language, null, Modifier.size(18.dp)) })
             }
+            AssistChip(onClick = { PreviewActivity.open(a, "", a.project()) },
+                label = { Text("Browser") }, leadingIcon = { Icon(Icons.Default.TravelExplore, null, Modifier.size(18.dp)) })
         }
     }
 }

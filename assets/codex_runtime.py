@@ -6,7 +6,8 @@ Uses initialize, account/read, model/list, thread/start|resume and turn/start.
 Only project-to-thread pointers live in Workbench; Codex owns durable rollouts.
 Session retains one app-server/thread between turns; close reaps it for TTY handoff.
 Text attachments use explicit private paths; images use native localImage inputs.
-Approvals are denied, not auto-granted, until Workbench has an approval UI.
+Command, file-change and permission approvals go to the app's approval prompt;
+"all" permission mode runs the turn with approvalPolicy never and no sandbox.
 """
 import fcntl
 import hashlib
@@ -357,12 +358,47 @@ class Session:
         if message:
             inputs.insert(0, {"type": "text", "text": message})
         server, thread_id = self.server, self.thread_id
+        approve = request.get("approve")
+        allow_all = getattr(approve, "mode", "ask") == "all"
         completed = None
         errors = False
         turn_id = None
         pending_completed = {}
         user_ids = {}
         emitted_user_id = None
+        proposed = {}
+        declined = set()
+
+        def ask(frame):
+            """Answers one Codex server request; True when it was an approval Workbench handles."""
+            method = frame.get("method")
+            data = frame.get("params") if isinstance(frame.get("params"), dict) else {}
+            if approve is None or method not in ("item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/permissions/requestApproval"):
+                return False
+            reason = data.get("reason") if isinstance(data.get("reason"), str) else ""
+            if method == "item/commandExecution/requestApproval":
+                command = data.get("command")
+                command = " ".join(command) if isinstance(command, list) else command if isinstance(command, str) else ""
+                detail = "\n".join(part for part in ("$ " + command if command else "", "in " + data["cwd"] if isinstance(data.get("cwd"), str) else "", reason) if part)
+                decision = approve("command", "Run a command", detail)
+                result = {"decision": {"allow": "accept", "always": "acceptForSession"}.get(decision, "decline")}
+            elif method == "item/fileChange/requestApproval":
+                changes = proposed.get(data.get("itemId"), [])
+                listing = "\n".join(str(change.get("kind", {}).get("type", "edit") if isinstance(change.get("kind"), dict) else change.get("kind", "edit")) + " " + str(change.get("path", ""))
+                                    for change in changes if isinstance(change, dict))
+                diffs = "\n".join(change["diff"] for change in changes if isinstance(change, dict) and isinstance(change.get("diff"), str))
+                detail = "\n\n".join(part for part in (reason, "Outside the workspace: " + data["grantRoot"] if isinstance(data.get("grantRoot"), str) else "", listing, diffs) if part)
+                decision = approve("edit", "Edit files", detail)
+                result = {"decision": {"allow": "accept", "always": "acceptForSession"}.get(decision, "decline")}
+            else:
+                wanted = data.get("permissions") if isinstance(data.get("permissions"), dict) else {}
+                detail = "\n".join(part for part in (reason, json.dumps(wanted, indent=2) if wanted else "") if part)
+                decision = approve("permissions", "Grant extra permissions", detail)
+                result = {"permissions": wanted, "scope": "session" if decision == "always" else "turn"} if decision != "deny" else {"permissions": {}}
+            if decision == "deny" and isinstance(data.get("itemId"), str):
+                declined.add(data["itemId"])
+            server.send({"id": frame["id"], "result": result})
+            return True
 
         def user_identity(item, native_turn):
             nonlocal emitted_user_id
@@ -393,9 +429,11 @@ class Session:
             method = frame.get("method")
             data = frame.get("params", {})
             if "id" in frame and method:
+                if ask(frame):
+                    return
                 server.deny(frame)
                 errors = True
-                emit({"type": "error", "error": "Codex requested interactive approval/input. Workbench declined it without granting permissions; use Codex in Tools for this action."})
+                emit({"type": "error", "error": "Codex requested interactive input Workbench cannot show. It was declined without granting anything; use Codex in Tools for this action."})
                 return
             if not isinstance(data, dict) or data.get("threadId", thread_id) != thread_id:
                 return
@@ -413,12 +451,14 @@ class Session:
                     user_identity(item, data.get("turnId"))
                 if method == "item/started" and kind in ("commandExecution", "fileChange", "mcpToolCall", "webSearch", "dynamicToolCall", "collabToolCall"):
                     emit({"type": "tool", "name": item.get("tool") or kind})
+                if method == "item/started" and kind == "fileChange" and isinstance(item.get("id"), str):
+                    proposed[item["id"]] = item.get("changes") if isinstance(item.get("changes"), list) else []
                 if method == "item/completed" and kind == "agentMessage":
                     text = item.get("text", "")
                     if isinstance(text, str) and text:
                         emit({"type": "text", "part": {"text": text}, "sessionID": thread_id,
                               "messageID": item.get("id"), "partID": "text"})
-                elif method == "item/completed" and (item.get("status") in ("failed", "declined") or item.get("success") is False or item.get("error") or (kind == "commandExecution" and item.get("exitCode") not in (None, 0))):
+                elif method == "item/completed" and item.get("id") not in declined and (item.get("status") in ("failed", "declined") or item.get("success") is False or item.get("error") or (kind == "commandExecution" and item.get("exitCode") not in (None, 0))):
                     errors = True
                     code = item.get("exitCode")
                     suffix = " (exit " + str(code) + ")" if isinstance(code, int) else ""
@@ -438,11 +478,12 @@ class Session:
 
         started = server.request("turn/start", {
             "threadId": thread_id, "model": self.native_model, "cwd": self.project,
-            "approvalPolicy": "on-request",
+            "approvalPolicy": "never" if allow_all else "on-request",
             **({"effort": self.thinking_level} if self.thinking_level else {}),
-            "sandboxPolicy": {"type": "workspaceWrite", "writableRoots": [self.project],
-                              "networkAccess": False, "excludeTmpdirEnvVar": True,
-                              "excludeSlashTmp": True},
+            "sandboxPolicy": {"type": "dangerFullAccess"} if allow_all else {
+                "type": "workspaceWrite", "writableRoots": [self.project],
+                "networkAccess": False, "excludeTmpdirEnvVar": True,
+                "excludeSlashTmp": True},
             "input": inputs}, event)
         turn = started.get("turn", {})
         turn_id = turn.get("id")

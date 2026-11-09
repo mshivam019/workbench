@@ -36,6 +36,16 @@ final class ChatStore {
         java.util.HashSet<String> ids=new java.util.HashSet<>(),preservedTurns=new java.util.HashSet<>();
         JSONArray previous=new JSONArray(prefs.getString(key(project),"[]"));
         Map<String,JSONArray> attachmentsByNativeId=new java.util.HashMap<>();
+        // A turn's undo checkpoint follows the native user message that started it onto imported rows.
+        Map<String,JSONObject> checkpointsByUser=new java.util.HashMap<>(),lastAssistantByUser=new java.util.HashMap<>();
+        String userNativeId="";
+        for(int n=0;n<previous.length();n++){
+            JSONObject row=previous.getJSONObject(n);
+            if(!engine.equals(row.optString("engine")))continue;
+            if("user".equals(row.optString("role")))userNativeId=row.optString("nativeId");
+            else if(row.optJSONObject("checkpoint")!=null&&!userNativeId.isEmpty())checkpointsByUser.put(userNativeId,row.getJSONObject("checkpoint"));
+        }
+        userNativeId="";
         if(replace&&source.length()>0)ChatArchive.attachments(context,project,engine,result.getString("sessionId"),attachmentsByNativeId);
         for(int n=0;n<previous.length();n++){
             JSONObject row=previous.getJSONObject(n);
@@ -60,6 +70,12 @@ final class ChatStore {
             JSONArray attachments=attachmentsByNativeId.get(id);
             if(attachments!=null&&"user".equals(role))imported.put("attachments",attachments);
             next.put(imported);
+            if("user".equals(role))userNativeId=id;
+            else if(!userNativeId.isEmpty())lastAssistantByUser.put(userNativeId,imported);
+        }
+        for(Map.Entry<String,JSONObject> entry:lastAssistantByUser.entrySet()){
+            JSONObject checkpoint=checkpointsByUser.get(entry.getKey());
+            if(checkpoint!=null)entry.getValue().put("checkpoint",checkpoint);
         }
         for(int n=0;n<previous.length();n++){
             JSONObject row=previous.getJSONObject(n);
@@ -112,6 +128,30 @@ final class ChatStore {
                 String name=event.optString("name","tool").replaceAll("[^a-zA-Z0-9_. -]","");
                 if(name.length()>80)name=name.substring(0,80);
                 assistant.put("toolStatus","Running "+(name.isEmpty()?"tool":name));dirty=true;
+            }else if(type.equals("approval")){
+                String requestId=event.getString("requestId");
+                if(requestId.isEmpty()||requestId.length()>128)throw new IOException("The CLI sent an invalid approval request.");
+                assistant.put("approval",new JSONObject().put("requestId",requestId).put("title",clip(event.optString("title","Allow this action?"),200))
+                    .put("detail",clip(event.optString("detail"),8000)).put("session",event.optBoolean("session",true)))
+                    .put("toolStatus","Waiting for your approval");
+                dirty=true;
+            }else if(type.equals("approval_resolved")){
+                JSONObject pending=assistant.optJSONObject("approval");
+                if(pending!=null&&pending.optString("requestId").equals(event.optString("requestId"))){
+                    assistant.remove("approval");
+                    assistant.put("toolStatus","deny".equals(event.optString("decision"))?"Declined":"Approved");
+                    dirty=true;
+                }
+            }else if(type.equals("checkpoint")){
+                String before=event.getString("before"),after=event.getString("after");
+                if(!before.matches("[0-9a-f]{40}|[0-9a-f]{64}")||!after.matches("[0-9a-f]{40}|[0-9a-f]{64}"))throw new IOException("The CLI sent an invalid checkpoint.");
+                JSONArray files=new JSONArray(),source=event.optJSONArray("files");
+                for(int n=0;source!=null&&n<source.length()&&n<200;n++){
+                    JSONObject row=source.optJSONObject(n);
+                    if(row!=null)files.put(new JSONObject().put("path",clip(row.optString("path"),1024)).put("status",clip(row.optString("status"),2)));
+                }
+                assistant.put("checkpoint",new JSONObject().put("before",before).put("after",after).put("count",event.optInt("count",files.length())).put("files",files));
+                dirty=true;
             }else if(type.equals("text_delta")||type.equals("text")){
                 boolean snapshot=type.equals("text");
                 JSONObject value=event.optJSONObject("part");
@@ -167,10 +207,20 @@ final class ChatStore {
         try{
             if(failure!=null&&!failure.isEmpty())setError(failure);
             if(exit!=0&&error.isEmpty())setError("The selected CLI stopped with exit "+exit+". Partial text is preserved.");
-            assistant.put("status",error.isEmpty()?"complete":"error").remove("toolStatus");dirty=true;
+            assistant.put("status",error.isEmpty()?"complete":"error").remove("toolStatus");assistant.remove("approval");dirty=true;
             flush();checkSave();
             return error.isEmpty();
         }catch(JSONException invalid){throw new IOException("Could not finish chat history.",invalid);}
     }
     private void checkSave()throws IOException {if(saveFailure!=null)throw saveFailure;}
+    private static String clip(String value,int limit){return value.length()>limit?value.substring(0,limit)+"…":value;}
+    /** Marks every row holding this checkpoint as undone after the workspace restored its files. */
+    static void undone(SharedPreferences prefs,String project,String after,SharedPreferences.Editor edit)throws JSONException {
+        JSONArray history=new JSONArray(prefs.getString(key(project),"[]"));
+        for(int n=0;n<history.length();n++){
+            JSONObject checkpoint=history.getJSONObject(n).optJSONObject("checkpoint");
+            if(checkpoint!=null&&after.equals(checkpoint.optString("after")))checkpoint.put("undone",true);
+        }
+        edit.putString(key(project),history.toString());
+    }
 }

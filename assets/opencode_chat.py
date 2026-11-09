@@ -268,6 +268,34 @@ class Session:
                                     "type": "user"}, message_id, emit)
 
 
+    def _permission(self, asked, approve):
+        """Answers one OpenCode permission request with the user's decision."""
+        ident, session = asked.get("id"), asked.get("sessionID")
+        if not isinstance(ident, str) or not ident or not isinstance(session, str) or not session:
+            raise opencode_runtime.SafeError("OpenCode sent a permission request without an identity. Nothing was approved.")
+        action = asked.get("action") if isinstance(asked.get("action"), str) else "tool"
+        resources = [value for value in asked.get("resources", []) if isinstance(value, str)] if isinstance(asked.get("resources"), list) else []
+        metadata = asked.get("metadata") if isinstance(asked.get("metadata"), dict) else {}
+        lines = []
+        if isinstance(asked.get("message"), str) and asked["message"]:
+            lines.append(asked["message"])
+        lines.extend(resources)
+        for key in ("command", "filepath", "path", "url", "diff"):
+            value = metadata.get(key)
+            if isinstance(value, str) and value and value not in lines:
+                lines.append(value)
+        decision = approve(action, {"bash": "Run a command", "shell": "Run a command", "edit": "Edit files", "write": "Write files",
+                                    "webfetch": "Fetch a web page", "external_directory": "Use a folder outside the project"}.get(action, "Allow " + action),
+                           "\n".join(lines))
+        route = ("/api/session/" + urllib.parse.quote(session, safe="") + "/permission/"
+                 + urllib.parse.quote(ident, safe="") + "/reply")
+        reply = {"allow": "once", "always": "always"}.get(decision, "reject")
+        payload = {"decision": reply}
+        if reply == "reject":
+            payload["message"] = "The user declined this action in Workbench."
+        with opencode_runtime.open_api(self.url, self.env, route, self.project, payload=payload) as response:
+            response.read()
+
     def turn(self, request, emit):
         events = None
         admitted = False
@@ -302,6 +330,9 @@ class Session:
                     global_form = (kind == "form.created" and blocker.get("sessionID") == "global"
                                    and event.get("location", {}).get("directory") == self.project)
                     if global_form or self._owns(blocker.get("sessionID"), owned):
+                        if kind == "permission.asked" and request.get("approve") is not None:
+                            self._permission(blocker, request["approve"])
+                            continue
                         raise opencode_runtime.SafeError("OpenCode needs " + ("permission approval" if kind == "permission.asked" else "an interactive answer")
                             + ". This execution was stopped without approving or changing permissions. Open this same conversation in Tools to continue interactively.")
                 if body.get("sessionID") != self.session:

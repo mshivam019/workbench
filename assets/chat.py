@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Private native Chat dispatch and resident JSONL turn protocol."""
+"""Private native Chat dispatch and resident JSONL turn protocol.
+
+During a turn the worker reads only approval replies from stdin:
+{"op": "approval", "turnId": ..., "requestId": ..., "decision": "allow"|"always"|"deny"}.
+"""
 from contextlib import contextmanager
 import argparse
 import fcntl
@@ -12,6 +16,7 @@ import signal
 import subprocess
 import sys
 import uuid
+import checkpoints
 from chat_attachments import validate as validate_attachments
 from providers import ProviderError
 
@@ -20,6 +25,50 @@ ENGINES = {"omp": "omp_worker", "opencode": "opencode_chat", "codex": "codex_run
 MAX_REQUEST = 1024 * 1024
 MESSAGE_ID = uuid.uuid4().hex
 TURN_ID = None
+PERMISSION_MODES = ("ask", "all")
+DECISIONS = ("allow", "always", "deny")
+MAX_APPROVAL_DETAIL = 6000
+
+
+class Approver:
+    """Asks the app to approve one tool action; `all` mode grants without asking.
+
+    Adapters call it with a short title and detail and receive allow, always or deny.
+    EOF on stdin (the app closed the worker) denies the request.
+    """
+
+    def __init__(self, mode, read=None):
+        self.mode = mode if mode in PERMISSION_MODES else "ask"
+        self.read = read or (lambda: sys.stdin.readline(MAX_REQUEST + 1))
+        self.serial = 0
+
+    def __call__(self, kind, title, detail="", session=True):
+        if self.mode == "all":
+            return "allow"
+        self.serial += 1
+        ident = "approval-" + str(self.serial)
+        detail = detail if isinstance(detail, str) else str(detail)
+        if len(detail) > MAX_APPROVAL_DETAIL:
+            detail = detail[:MAX_APPROVAL_DETAIL] + "\n…"
+        emit({"type": "approval", "requestId": ident, "kind": kind, "title": title,
+              "detail": detail, "session": bool(session)})
+        decision = "deny"
+        while True:
+            line = self.read()
+            if not line:
+                break
+            try:
+                reply = json.loads(line)
+            except ValueError:
+                continue
+            if (isinstance(reply, dict) and reply.get("op") == "approval" and reply.get("requestId") == ident
+                    and reply.get("turnId") == TURN_ID and reply.get("decision") in DECISIONS):
+                decision = reply["decision"]
+                if decision == "always" and not session:
+                    decision = "allow"
+                break
+        emit({"type": "approval_resolved", "requestId": ident, "decision": decision})
+        return decision
 
 
 def emit(event):
@@ -63,6 +112,7 @@ def validate_request(request, engine=None, project=None):
         raise ProviderError("A resident Chat worker cannot change tool or project.")
     result["project"] = canonical
     result["attachments"] = validate_attachments(result.get("attachments", []))
+    result["permissions"] = result.get("permissions") if result.get("permissions") in PERMISSION_MODES else "ask"
     if not result["message"].strip() and not result["attachments"]:
         raise ProviderError("Enter a message or attach a file before sending.")
     return result
@@ -97,6 +147,18 @@ def catalog_request_id(line, oversized):
     return identity if isinstance(identity, str) and 0 < len(identity) <= 128 else None
 
 
+def turn_checkpoint(project, before):
+    """Reports the files this turn changed so the app can offer to undo them."""
+    try:
+        after = checkpoints.snapshot(project)
+        files = checkpoints.changed(project, before, after) if after else []
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return
+    if files:
+        emit({"type": "checkpoint", "before": before, "after": after,
+              "count": len(files), "files": files[:checkpoints.MAX_LISTED]})
+
+
 def worker(engine, project):
     global MESSAGE_ID, TURN_ID
     module, session, selection = None, None, None
@@ -111,7 +173,7 @@ def worker(engine, project):
                 if oversized and not line.endswith("\n"):
                     while line and not line.endswith("\n"):
                         line = sys.stdin.readline(MAX_REQUEST + 1)
-                request, exit_code = None, 1
+                request, exit_code, before = None, 1, None
                 TURN_ID, MESSAGE_ID = "", uuid.uuid4().hex
                 catalog_id = catalog_request_id(line, oversized)
                 if catalog_id is not None:
@@ -148,6 +210,8 @@ def worker(engine, project):
                         session = module.Session(project, *requested)
                     selection = requested
                     emit({"type": "worker_info", "engine": engine, "workerPid": os.getpid(), "nativePid": native_pid(session)})
+                    request["approve"] = Approver(request["permissions"])
+                    before = checkpoints.snapshot(project)
                     exit_code = session.turn(request, emit)
                     if type(exit_code) is not int:
                         raise ProviderError("The native tool did not report a turn exit status.")
@@ -155,6 +219,8 @@ def worker(engine, project):
                     emit({"type": "error", "error": safe_detail(error, module)})
                     exit_code = 1
                 finally:
+                    if before is not None:
+                        turn_checkpoint(project, before)
                     if exit_code != 0 and session is not None:
                         try:
                             session.close()

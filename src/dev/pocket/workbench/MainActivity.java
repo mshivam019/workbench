@@ -331,6 +331,8 @@ public final class MainActivity extends ComponentActivity {
     }
     void sshAction(String operation,JSONObject request){helper("ssh","ssh.py",operation,request);}
     void browseAction(String operation,JSONObject request){helper("browser","workspace.py",operation,request);}
+    void packagesAction(String operation,JSONObject request){helper("packages","packages.py",operation,request);}
+    void storageAction(String operation,JSONObject request){helper("storage","storage.py",operation,request);}
     private void helper(String kind,String script,String operation,JSONObject request){
         try{request.put("op",operation);execute(kind,"python3 /root/.local/share/workbench/"+script,HOME,request.toString());}catch(JSONException error){message(error.toString());}
     }
@@ -357,11 +359,23 @@ public final class MainActivity extends ComponentActivity {
         if(chatTerminalActive()||chatHandoffActive()){message("Switch to Native chat to finish the CLI handoff before sending.");return false;}
         if(busy()||!chatHistoryReady(engine)){message("Wait for this CLI's conversation to sync before sending. Retry the sync if it failed.");return false;}
         try{
-            JSONObject request=new JSONObject().put("engine",engine).put("project",p).put("model",model).put("thinkingLevel",thinkingLevel).put("message",prompt).put("attachments",attachments);
+            JSONObject request=new JSONObject().put("engine",engine).put("project",p).put("model",model).put("thinkingLevel",thinkingLevel).put("message",prompt).put("attachments",attachments).put("permissions",permissionMode(prefs,p));
             boolean accepted=execute("chat","",p,request.toString());
             if(accepted){prefs.edit().putString("prompt:"+p,"").apply();ChatNotifications.requestPermission(this);}
             return accepted;
         }catch(JSONException error){message(error.toString());return false;}
+    }
+    /** "ask" sends each tool approval to Chat; "all" grants every request without asking. Per project. */
+    static String permissionMode(SharedPreferences prefs,String project){return "all".equals(prefs.getString("permissions:"+project,""))?"all":"ask";}
+    void respondApproval(String engine,String turn,String requestId,String decision){
+        String p=project();
+        new Thread(()->{
+            if(!NativeAgentSession.respond(p,engine,turn,requestId,decision))runOnUiThread(()->message("This approval is no longer pending."));
+        },"workbench-approval").start();
+    }
+    void undoTurn(JSONObject checkpoint){
+        try{workspace("undo-turn",new JSONObject().put("before",checkpoint.getString("before")).put("after",checkpoint.getString("after")));}
+        catch(JSONException error){message(error.toString());}
     }
     /** Notification direct reply: send()'s gates without UI. Main thread. Returns null once launched, else a short reason. Leaves the prompt draft alone. */
     static String sendReply(Context context,String p,String engine,String model,String thinkingLevel,String prompt){
@@ -377,7 +391,7 @@ public final class MainActivity extends ComponentActivity {
         }
         if(!prefs.getBoolean(chatKey("chatSynced",engine,p),false))return "Chat not synced";
         try{
-            JSONObject request=new JSONObject().put("engine",engine).put("project",p).put("model",model).put("thinkingLevel",thinkingLevel).put("message",prompt).put("attachments",new JSONArray());
+            JSONObject request=new JSONObject().put("engine",engine).put("project",p).put("model",model).put("thinkingLevel",thinkingLevel).put("message",prompt).put("attachments",new JSONArray()).put("permissions",permissionMode(prefs,p));
             return startJob(context,prefs,"chat","",p,false,request.toString());
         }catch(JSONException error){return error.toString();}
     }
@@ -546,9 +560,10 @@ public final class MainActivity extends ComponentActivity {
                 }
             }
             else if(!ok)edit.putString("lastError",value);
-            else if(kind.equals("tools")||kind.equals("ssh")||kind.equals("browser")){
+            else if(kind.equals("tools")||kind.equals("ssh")||kind.equals("browser")||kind.equals("packages")||kind.equals("storage")){
                 JSONObject result=new JSONObject(out);
-                edit.putString(kind,result.toString()).remove("lastError");
+                // Packages and Storage keep one result per operation (installed list, search, scan).
+                edit.putString(kind.equals("packages")||kind.equals("storage")?kind+":"+result.optString("op"):kind,result.toString()).remove("lastError");
                 if(kind.equals("browser"))acknowledgeEditorSave(result,"runtime",edit);
             }
             else if(kind.startsWith("workspace:")){
@@ -580,6 +595,7 @@ public final class MainActivity extends ComponentActivity {
                     if(result.has("changes"))edit.putString("workspace:changes:"+p,result.getJSONObject("changes").toString());
                     if(result.has("output"))edit.putString("notice",result.getString("output"));
                     if(op.equals("delete"))forgetProject(result.getString("deleted"),false,edit);
+                    if(op.equals("undo-turn")&&!result.optString("after").isEmpty())ChatStore.undone(prefs,p,result.getString("after"),edit);
                 }
                 edit.remove("lastError");
             }else if(kind.equals("chat")){

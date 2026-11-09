@@ -81,8 +81,9 @@ def _safe_text(value, env):
 def _command(executable):
     # Keep the native system prompt, account/config discovery and permission
     # rules. In particular, --bare would disable subscription OAuth entirely.
+    # stdio prompts arrive as can_use_tool control requests answered by the app.
     return [executable, "--print", "--input-format", "stream-json",
-            "--output-format", "stream-json", "--verbose"]
+            "--output-format", "stream-json", "--verbose", "--permission-prompt-tool", "stdio"]
 
 
 def _initialize():
@@ -187,6 +188,37 @@ def _model(value):
     return value
 
 
+def _tool_title(tool):
+    return {"Bash": "Run a command", "Edit": "Edit a file", "MultiEdit": "Edit a file", "Write": "Write a file",
+            "NotebookEdit": "Edit a notebook", "WebFetch": "Fetch a web page", "WebSearch": "Search the web"}.get(tool, "Use " + tool)
+
+
+def _tool_detail(tool, data, request):
+    if tool == "Bash" and isinstance(data.get("command"), str):
+        lines = ["$ " + data["command"]]
+        if isinstance(data.get("description"), str):
+            lines.append(data["description"])
+    elif tool in ("Edit", "MultiEdit", "Write", "NotebookEdit"):
+        path = data.get("file_path") or data.get("notebook_path") or ""
+        lines = [str(path)]
+        if isinstance(data.get("old_string"), str) and isinstance(data.get("new_string"), str):
+            lines += ["", "- " + data["old_string"].replace("\n", "\n- "), "+ " + data["new_string"].replace("\n", "\n+ ")]
+        elif isinstance(data.get("content"), str):
+            lines += ["", data["content"]]
+        elif isinstance(data.get("edits"), list):
+            lines.append(str(len(data["edits"])) + " edits")
+    elif isinstance(data.get("url"), str):
+        lines = [data["url"]]
+    else:
+        lines = [json.dumps(data, ensure_ascii=False, indent=2)]
+    if isinstance(request.get("blocked_path"), str) and request["blocked_path"] not in lines[0]:
+        lines.append("Path: " + request["blocked_path"])
+    if isinstance(request.get("decision_reason"), str):
+        lines.append(request["decision_reason"])
+    return "\n".join(lines)
+
+
+
 class _Output:
     def __init__(self, emit):
         self.emit = emit
@@ -196,6 +228,7 @@ class _Output:
         self.message_streamed = False
         self.failed = False
         self.approval = False
+        self.declined = False
         self.result = None
 
     def event(self, frame, env):
@@ -239,7 +272,8 @@ class _Output:
         elif kind == "result":
             self.result = frame
             self.failed = self.failed or bool(frame.get("is_error")) or frame.get("subtype") != "success"
-            self.approval = self.approval or bool(frame.get("permission_denials"))
+            # A user's own Deny is a normal outcome, not a failed turn.
+            self.approval = self.approval or (bool(frame.get("permission_denials")) and not self.declined)
 
     def finish(self, env, returncode):
         result = self.result or {}
@@ -377,7 +411,7 @@ class Session:
                     break
                 self._check_session(frame)
                 if frame.get("type") == "control_request":
-                    self._deny(frame)
+                    self._control(frame, None, _Output(lambda event: None))
         except BaseException:
             self.close()
             raise
@@ -434,13 +468,28 @@ class Session:
             if isinstance(actual, str) and self.allowed_models is not None and actual not in self.allowed_models:
                 raise SafeError("Claude Code selected a different model. Stop this session and inspect its native model configuration in Tools.")
 
-    def _deny(self, frame):
+    def _control(self, frame, approve, output):
         request = frame.get("request", {})
         response = {"request_id": frame.get("request_id")}
-        if request.get("subtype") == "can_use_tool":
+        if request.get("subtype") == "can_use_tool" and approve is not None:
+            tool = request.get("tool_name") if isinstance(request.get("tool_name"), str) else "tool"
+            data = request.get("input") if isinstance(request.get("input"), dict) else {}
+            decision = approve("tool", _tool_title(tool), _tool_detail(tool, data, request))
+            if decision == "deny":
+                output.declined = True
+                response.update(subtype="success", response={"behavior": "deny", "message": "The user declined this action in Workbench."})
+            else:
+                allowed = {"behavior": "allow", "updatedInput": data}
+                suggestions = request.get("permission_suggestions")
+                if decision == "always" and isinstance(suggestions, list) and suggestions:
+                    allowed["updatedPermissions"] = suggestions
+                response.update(subtype="success", response=allowed)
+        elif request.get("subtype") == "can_use_tool":
+            output.approval = True
             response.update(subtype="success", response={
                 "behavior": "deny", "message": "Workbench cannot approve interactive permissions. Review this operation in Claude Code in Tools."})
         else:
+            output.approval = True
             response.update(subtype="error", error="Workbench does not support this interactive control request.")
         self._send({"type": "control_response", "response": response})
 
@@ -502,8 +551,7 @@ class Session:
             frame = self._receive(time.monotonic() + 600, "turn")
             self._check_session(frame)
             if frame.get("type") == "control_request":
-                self._deny(frame)
-                output.approval = True
+                self._control(frame, request.get("approve"), output)
                 continue
             output.event(frame, self.env)
             if cli_sessions._claude_transcript(self.project, self.env, self.session):

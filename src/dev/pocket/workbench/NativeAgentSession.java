@@ -89,6 +89,17 @@ final class NativeAgentSession {
             if(onReaped!=null)MAIN.post(onReaped);
         },"workbench-agent-close").start();
     }
+    /** Sends the user's decision for a pending approval in the running turn. False when that turn is not running. */
+    static boolean respond(String project,String engine,String turnId,String requestId,String decision){
+        if(!java.util.Arrays.asList("allow","always","deny").contains(decision))return false;
+        Worker worker;
+        synchronized(WORKERS){worker=WORKERS.get(key(project,engine));}
+        if(worker==null||worker.closing||!worker.busy||!worker.process.isAlive())return false;
+        try{
+            worker.write(new JSONObject().put("op","approval").put("turnId",turnId).put("requestId",requestId).put("decision",decision).toString());
+            return true;
+        }catch(IOException|JSONException failure){return false;}
+    }
     /**
      * Asks an idle resident chat worker for this CLI to report its model catalog from the process
      * it already has open, avoiding a fresh CLI startup. Null when no such worker can answer.
@@ -110,7 +121,7 @@ final class NativeAgentSession {
         final OutputStream input;
         final Reader output;
         final Thread errors;
-        final Object capture=new Object();
+        final Object capture=new Object(),writes=new Object();
         JobJournal.Writer activeOut,activeErr;
         IOException streamFailure;
         int turnBytes;
@@ -151,7 +162,7 @@ final class NativeAgentSession {
             synchronized(capture){activeOut=stdout;activeErr=stderr;turnBytes=0;}
             busy=true;changed(context);
             try{
-                input.write(request.getBytes(StandardCharsets.UTF_8));input.write('\n');input.flush();
+                write(request);
                 while(true){
                     String line=readLine();
                     if(line==null)throw new IOException("The resident native agent stopped before reporting this turn's result. Partial output is preserved; this turn was not replayed.");
@@ -176,7 +187,7 @@ final class NativeAgentSession {
         synchronized JSONObject catalog()throws IOException,JSONException {
             if(closing||busy||!process.isAlive())return null;
             String identity="catalog-"+java.util.UUID.randomUUID();
-            input.write(new JSONObject().put("id",identity).put("op","catalog").toString().getBytes(StandardCharsets.UTF_8));input.write('\n');input.flush();
+            write(new JSONObject().put("id",identity).put("op","catalog").toString());
             JSONObject catalog=null;
             while(true){
                 String line=readLine();
@@ -186,6 +197,10 @@ final class NativeAgentSession {
                 if("catalog".equals(event.optString("type")))catalog=event.optJSONObject("catalog");
                 if("turn_end".equals(event.optString("type")))return event.optInt("exit",1)==0?catalog:null;
             }
+        }
+        /** One framed line on the worker's stdin; turns and approval replies never interleave bytes. */
+        void write(String line)throws IOException {
+            synchronized(writes){input.write(line.getBytes(StandardCharsets.UTF_8));input.write('\n');input.flush();}
         }
         private String readLine()throws IOException {
             StringBuilder line=new StringBuilder();int value;

@@ -645,6 +645,14 @@ def main(request):
         return apply_hunk(root, request)
     if op == "diff":
         return file_diff(root, request)
+    if op == "undo-turn":
+        import checkpoints
+        restored, skipped = checkpoints.undo(root, request["before"], request["after"])
+        lines = ["Reverted " + str(len(restored)) + " file" + ("" if len(restored) == 1 else "s") + " from this agent turn."]
+        if skipped:
+            lines.append("Kept " + str(len(skipped)) + " file" + ("" if len(skipped) == 1 else "s") + " changed after the turn: " + ", ".join(skipped[:10]) + ("…" if len(skipped) > 10 else ""))
+        lines.append("Commits and staged files were not changed.")
+        return {"output": "\n".join(lines), "after": request["after"], "restored": restored, "skipped": skipped, "changes": changes(root)}
     if op in ("fetch", "push"):
         return git_remote(root, request)
     if op == "pr-status":

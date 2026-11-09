@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -184,7 +185,8 @@ internal object ChatUi {
         val history = remember(historyRaw, engine) { messages(historyRaw).filter { it.optString("engine") == engine } }
         val legacy = if (engine == "omp") a.stored("chat") else ""
         val storedPrompt = a.stored("prompt")
-        LaunchedEffect(storedPrompt) { if (storedPrompt.isEmpty()) prompt = "" }
+        // Other screens (the in-app browser) can append to the saved draft; typing saves it first.
+        LaunchedEffect(storedPrompt) { val latest = a.stored("prompt"); if (latest != prompt) prompt = latest }
         LaunchedEffect(project) {
             // The old unrestricted model preference belonged only to omp.
             if (a.stored("model:omp").isBlank() && a.stored("model").isNotBlank()) a.save("model:omp", a.stored("model"))
@@ -249,6 +251,9 @@ internal object ChatUi {
             }
         }
         var link by remember { mutableStateOf<String?>(null) }
+        var undo by remember { mutableStateOf<JSONObject?>(null) }
+        var permissionConfirm by remember { mutableStateOf(false) }
+        val allowAll = MainActivity.permissionMode(a.prefs, project) == "all"
         Column(Modifier.fillMaxSize()) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp),
@@ -321,7 +326,10 @@ internal object ChatUi {
                         }
                     }
                     items(history, key = { it.optString("id") }) { message ->
-                        Message(message, onSize = { layoutRevision++ }, onLink = { link = it })
+                        val turn = message.optString("id").removeSuffix(":assistant")
+                        Message(message, onSize = { layoutRevision++ }, onLink = { link = it },
+                            onApprove = { requestId, decision -> a.respondApproval(message.optString("engine"), turn, requestId, decision) },
+                            onUndo = if (!busy && !handoff && !running) ({ undo = it }) else null)
                     }
                 }
                 if (!follow && history.isNotEmpty()) FilledTonalIconButton(
@@ -384,6 +392,12 @@ internal object ChatUi {
                         }
                         if (loadingCatalog || loadingInventory || copyingAttachments || syncing || handoff || running)
                             Loading.Spinner(Modifier.padding(horizontal = 4.dp), size = 18.dp)
+                        TextButton(onClick = { if (allowAll) a.save("permissions", "ask") else permissionConfirm = true }) {
+                            Icon(if (allowAll) Icons.Default.LockOpen else Icons.Default.Shield, null, Modifier.size(18.dp),
+                                tint = if (allowAll) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                            Text(if (allowAll) "Allow all" else "Ask", Modifier.padding(start = 4.dp), style = MaterialTheme.typography.labelMedium,
+                                color = if (allowAll) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                        }
                     }
                 }
             }
@@ -438,9 +452,36 @@ internal object ChatUi {
             dismissButton = { TextButton(onClick = { terminalConfirm = false }) { Text("Cancel") } }
         )
         link?.let { target -> LinkConfirmation(a, target) { link = null } }
+        if (permissionConfirm) AlertDialog(
+            onDismissRequest = { permissionConfirm = false },
+            icon = { Icon(Icons.Default.LockOpen, null) },
+            title = { Text("Allow all permissions?") },
+            text = { Text("For this project, agents run commands, edit any file and use the network without asking. Codex also runs without its sandbox. Applies from the next message. Undo still works for file changes.") },
+            confirmButton = { TextButton(onClick = { a.save("permissions", "all"); permissionConfirm = false }) { Text("Allow all") } },
+            dismissButton = { TextButton(onClick = { permissionConfirm = false }) { Text("Cancel") } }
+        )
+        undo?.let { checkpoint ->
+            val files = rows(checkpoint.optJSONArray("files"))
+            AlertDialog(
+                onDismissRequest = { undo = null },
+                title = { Text("Undo this turn's changes?") },
+                text = {
+                    Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Restores ${checkpoint.optInt("count")} file${if (checkpoint.optInt("count") == 1) "" else "s"} to how they were before this reply. Files you changed afterwards are kept. Commits and staged files are not touched.")
+                        files.forEach { row ->
+                            Text(when (row.optString("status")) { "A" -> "Remove "; "D" -> "Restore "; else -> "Revert " } + row.optString("path"),
+                                style = MaterialTheme.typography.bodySmall, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                        }
+                        if (checkpoint.optInt("count") > files.size) Text("…and ${checkpoint.optInt("count") - files.size} more", style = MaterialTheme.typography.bodySmall)
+                    }
+                },
+                confirmButton = { TextButton(onClick = { undo = null; a.undoTurn(checkpoint) }, enabled = !a.busy()) { Text("Undo changes") } },
+                dismissButton = { TextButton(onClick = { undo = null }) { Text("Cancel") } }
+            )
+        }
     }
 
-    @Composable private fun Message(message: JSONObject, onSize: () -> Unit, onLink: (String) -> Unit) {
+    @Composable private fun Message(message: JSONObject, onSize: () -> Unit, onLink: (String) -> Unit, onApprove: (String, String) -> Unit, onUndo: ((JSONObject) -> Unit)?) {
         val user = message.optString("role") == "user"
         val status = message.optString("status")
         Column(Modifier.fillMaxWidth().onSizeChanged { onSize() }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -464,12 +505,49 @@ internal object ChatUi {
                 Loading.Spinner(size = 16.dp)
                 Text(message.optString("toolStatus").ifBlank { "Running…" }, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            val approval = message.optJSONObject("approval")
+            if (!user && status == "streaming" && approval != null) Approval(approval, onApprove)
+            val checkpoint = message.optJSONObject("checkpoint")
+            if (!user && status != "streaming" && checkpoint != null) {
+                val count = checkpoint.optInt("count")
+                val label = "$count file${if (count == 1) "" else "s"} changed"
+                if (checkpoint.optBoolean("undone")) Text("$label · undone", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                else Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton(onClick = { onUndo?.invoke(checkpoint) }, enabled = onUndo != null) {
+                        Icon(Icons.AutoMirrored.Filled.Undo, null, Modifier.size(18.dp)); Text("Undo", Modifier.padding(start = 6.dp))
+                    }
+                }
+            }
             val error = message.optString("error")
             if (!user && (error.isNotBlank() || status == "error" || status == "interrupted")) {
                 Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium) {
                     SelectionContainer(Modifier.padding(12.dp)) {
                         Text(error.ifBlank { if (status == "interrupted") "This run was interrupted. Any partial response is shown above." else "The CLI could not finish this request." }, color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium)
                     }
+                }
+            }
+        }
+    }
+
+    @Composable private fun Approval(approval: JSONObject, onApprove: (String, String) -> Unit) {
+        val requestId = approval.optString("requestId")
+        var sent by remember(requestId) { mutableStateOf(false) }
+        Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.large) {
+            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.Shield, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                    Text(approval.optString("title", "Allow this action?"), style = MaterialTheme.typography.titleSmall)
+                }
+                val detail = approval.optString("detail")
+                if (detail.isNotBlank()) SelectionContainer {
+                    Text(detail, Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
+                        style = MaterialTheme.typography.bodySmall, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { sent = true; onApprove(requestId, "deny") }, enabled = !sent) { Text("Deny") }
+                    if (approval.optBoolean("session", true)) OutlinedButton(onClick = { sent = true; onApprove(requestId, "always") }, enabled = !sent) { Text("Always") }
+                    Button(onClick = { sent = true; onApprove(requestId, "allow") }, enabled = !sent) { Text("Allow") }
                 }
             }
         }
@@ -538,17 +616,20 @@ internal object ChatUi {
             }
         }
         AlertDialog(
-            onDismissRequest = close, title = { Text(if (uri != null) "Open external link?" else "Link blocked") },
+            onDismissRequest = close, title = { Text(if (uri != null) "Open link?" else "Link blocked") },
             text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(if (uri != null) "This opens another app. The destination can receive the complete URL below." else "Only explicit HTTP and HTTPS links can be opened. Local files, app links and other URL schemes stay blocked.")
+                Text(if (uri != null) "Open it in Workbench's browser, or in another app. Another app receives the complete URL below." else "Only explicit HTTP and HTTPS links can be opened. Local files, app links and other URL schemes stay blocked.")
                 SelectionContainer { Text(target, Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodySmall) }
             } },
-            confirmButton = { TextButton(onClick = {
-                close()
-                if (uri != null) try { a.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)) }
-                catch (_: ActivityNotFoundException) { a.message("No app can open this link.") }
-                catch (_: SecurityException) { a.message("This link could not be opened.") }
-            }) { Text(if (uri != null) "Open link" else "Close") } },
+            confirmButton = { Row {
+                if (uri != null) TextButton(onClick = {
+                    close()
+                    try { a.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)) }
+                    catch (_: ActivityNotFoundException) { a.message("No app can open this link.") }
+                    catch (_: SecurityException) { a.message("This link could not be opened.") }
+                }) { Text("Other app") }
+                TextButton(onClick = { close(); if (uri != null) PreviewActivity.open(a, target, a.project()) }) { Text(if (uri != null) "Open here" else "Close") }
+            } },
             dismissButton = { if (uri != null) TextButton(onClick = close) { Text("Cancel") } }
         )
     }

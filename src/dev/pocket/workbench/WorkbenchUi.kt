@@ -100,6 +100,8 @@ object WorkbenchUi {
         var pickingFolder by rememberSaveable {mutableStateOf(false)}
         when(utility){
             "tools"->{ToolsUi.Screen(a,busy){utility=""};return}
+            "packages"->{PackagesUi.Screen(a,busy){utility=""};return}
+            "storage"->{StorageUi.Screen(a,busy){utility=""};return}
             "ssh"->{SshUi.Screen(a,busy){utility=""};return}
             "files"->{FolderBrowserUi.Screen(a,busy,pickingFolder){utility=""};return}
             "github"->{GithubCloneUi.Screen(a,busy){utility=""};return}
@@ -183,6 +185,8 @@ object WorkbenchUi {
                 add("Sessions" to {utility="sessions"})
                 add("Debian files" to {pickingFolder=false;utility="files"})
                 add("Tools & accounts" to {utility="tools"})
+                add("Packages" to {utility="packages"})
+                add("Storage" to {utility="storage"})
                 add("SSH" to {utility="ssh"})
                 if(project.isNotEmpty()){
                     add("Refresh changes" to {a.workspace("changes",JSONObject())})
@@ -192,7 +196,7 @@ object WorkbenchUi {
                 }
             }}
             commands.filter { matches(query,it.first)>=0 }.forEach { (label,action) ->
-                ListItem(headlineContent={Text(label,color=if(label=="Delete local project")MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)},colors=ListItemDefaults.colors(containerColor=Color.Transparent),modifier=Modifier.clickable(enabled=!busy||label in setOf("SSH","Tools & accounts","Debian files","Sessions")) {actions=false;action()})
+                ListItem(headlineContent={Text(label,color=if(label=="Delete local project")MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)},colors=ListItemDefaults.colors(containerColor=Color.Transparent),modifier=Modifier.clickable(enabled=!busy||label in setOf("SSH","Tools & accounts","Debian files","Sessions","Packages","Storage")) {actions=false;action()})
             }
             Spacer(Modifier.height(24.dp))
             }
@@ -256,6 +260,11 @@ object WorkbenchUi {
             }
             item {Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 listOf((if(live>0)"Sessions $live" else "Sessions") to "sessions","Files" to "files","Tools" to "tools","SSH" to "ssh").forEach {(label,route)->
+                    AssistChip(onClick={onUtility(route)},label={Text(label,Modifier.fillMaxWidth(),textAlign=androidx.compose.ui.text.style.TextAlign.Center,maxLines=1)},modifier=Modifier.weight(1f).heightIn(min=48.dp))
+                }
+            }}
+            item {Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                listOf("Packages" to "packages","Storage" to "storage").forEach {(label,route)->
                     AssistChip(onClick={onUtility(route)},label={Text(label,Modifier.fillMaxWidth(),textAlign=androidx.compose.ui.text.style.TextAlign.Center,maxLines=1)},modifier=Modifier.weight(1f).heightIn(min=48.dp))
                 }
             }}
