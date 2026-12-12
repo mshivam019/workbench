@@ -1,10 +1,23 @@
 # Workbench
 
-Workbench is an Android-first, phone-local developer workspace. Its primary flow is project selection, agent chat, code and diff review, checks, and local Git commits. The UI uses Kotlin, Jetpack Compose and Material 3 Expressive. libghostty supplies the optional terminal renderer.
+Run coding agents, edit files and review Git changes on an Android phone. Workbench runs the terminal and development tools in its own Debian environment. **Your PC can be off.** Cloud models still need internet access and your own provider account.
+
+[Download for Android](https://github.com/mshivam019/workbench/releases/latest) · [What changed](CHANGELOG.md) · [Build from source](#build) · [Licenses](PUBLIC-RELEASE.md)
+
+![Workbench on Android: project picker, a chat reply and the diff for that reply](.github/readme/workbench.webp)
+
+## Get started
+
+1. On an **ARM64 phone running Android 11 or newer**, download the `arm64-v8a.apk` from Releases. If you're upgrading, install over the existing app. Uninstalling deletes the local workspace.
+2. Open Workbench and approve the Debian download. Allow about 100 MB of downloads and 500 MB of storage for the base environment, plus space for tools and projects.
+3. Create a project or clone one from GitHub. In **Workspace tools → Tools & accounts**, install your preferred CLI and sign in. Provider rates and usage limits apply.
+4. In **Chat**, pick a model and ask it to explain the project. After an edit, tap **Review** below the reply to see the patch. Use **Changes** to stage and commit what you want to keep.
+
+Work in trusted repositories. **Ask** shows approval requests from supported CLIs. It cannot make a CLI that never asks for permission stop before it runs a command. See [approval behavior](#approvals-and-allow-all).
 
 ## Interaction model
 
-- A floating rounded dock exposes Chat, Files, Changes and Run. Touch controls replace terminal commands for routine navigation and staging.
+- The bottom bar labels Chat, Files, Changes and Run. It hides while typing. Home shows the most recent project once, with the other projects below. Open Workspace tools for Debian files, accounts, SSH, packages and storage.
 - Project selection combines recent projects with phone-local zoxide history. Short ordered-subsequence queries match project names and paths.
 - Files supports folder browsing, fzf-backed fuzzy quick open and native portrait editing with line numbers, text-size controls and wrapping. New file creates in the displayed folder without overwriting an existing path. Import from phone copies files chosen in Android's picker into the displayed folder, so agents can read them; a name collision gets a ` (n)` suffix instead of overwriting. Drafts persist outside Android's saved-state Bundle; save acknowledgments advance their revision without replacing newer edits.
 - Changes separates staged and unstaged files. Tap a file for one continuously scrolling unified diff, with red removed lines, green added lines, old/new line numbers and wrapped long lines. Rename context is retained. Visible actions stage or unstage selected files; commits include only the index.
@@ -22,7 +35,7 @@ Workbench is an Android-first, phone-local developer workspace. Its primary flow
 - Tools lists each optional tool with one action: Install, Sign in (dedicated login terminal) or Start. Git identity setup previews the signed-in phone GitHub profile and no-reply address before the user confirms.
 - The terminal has a keyboard visibility toggle and four arrow keys. Project Back respects nested folders, diff views and unsaved-editor confirmation. Shared action sheets scroll above the keyboard.
 - Sora provides native syntax-highlighted editing. Markdown Edit/Preview renders the current draft without saving it. JS/TS documents connect to the shared phone-local language server for completion and type diagnostics; Editor options → Definition navigates to a symbol's definition and retains the source draft.
-- Workbench activities stay in portrait. Chat uses a compact composer above the navigation dock; model, reasoning and catalog details live in the picker. The conversation list owns vertical scrolling, including drags that start over rendered Markdown.
+- Workbench activities stay in portrait. Chat shows the branch and CLI below the project name. Tap the model to change reasoning or provider, or open More actions to move a conversation to the terminal. The shield controls approvals. Starter prompts fill the draft without sending. Copy reply copies the original Markdown. The conversation list owns vertical scrolling, including drags that start over rendered Markdown.
 
 The navigation borrows established conventions from lazygit, VS Code and Neovim. It does not require desktop keyboard shortcuts, hovering, or modal editing.
 
@@ -30,7 +43,7 @@ The navigation borrows established conventions from lazygit, VS Code and Neovim.
 
 Choose an installed CLI, then a model from its own catalog. Workbench supports omp, OpenCode, Codex CLI, Claude Code and Google's Antigravity CLI. Tools handles optional installation and sign-in. Workbench keeps one catalog per CLI, shared by every project, and refreshes each installed CLI's catalog in the background when the app starts if it is missing or older than 12 hours (about 30 s on the test phone, without blocking other actions). The picker therefore shows models immediately; its Refresh icon reloads installed tools and the selected catalog. Catalog loads run outside the command queue, so they never wait for a chat sync or block opening projects and running commands. Catalogs are read from `/root`, so project-local CLI configuration does not change the list. A failed refresh keeps the cached list and reports the failure. Reasoning choices come from the selected CLI/model's capabilities; Antigravity reports them only per model, so they load after a model is selected. Catalog entries and configured credentials do not prove subscription entitlement or live model access.
 
-Native chat receives incremental text while the CLI runs and renders assistant Markdown with Markwon. Final snapshots replace streamed text rather than append a second copy. Scrolling away from the bottom pauses automatic following. Earlier plaintext history remains available read-only.
+Native chat receives incremental text while the CLI runs and renders assistant Markdown with Markwon. Swipe wide tables sideways. Nested tables and tables over 512 cells use wrapped text rows. Final snapshots replace streamed text rather than append a second copy. Scrolling away from the bottom pauses automatic following. Earlier plaintext history remains available read-only.
 
 Native and Terminal views share the selected CLI conversation. Switching to Terminal closes the native worker before the PTY takes ownership. Returning to Native offers Wait or Stop and switch when terminal activity is unknown, then waits for the PTY to exit and imports the native transcript. It does not require a separate manual End session action. Unsupported or mismatched conversation identities produce an error rather than a separate terminal-only conversation.
 
@@ -40,13 +53,23 @@ Native chat keeps the CLI process open between messages. omp uses its RPC proces
 
 Each project has a permission mode, shown by the shield button under the composer. In **Ask** mode, a tool request from Codex (command, file change or extra permissions), Claude Code (`--permission-prompt-tool stdio`) or OpenCode (`permission.asked`) appears in the reply as a card with the command, path or diff and Deny, Always and Allow. The worker waits for the answer; closing the session denies it. Declining is a normal outcome, so the turn continues and does not fail. **Always** maps to Codex `acceptForSession`, Claude's suggested permission rules and OpenCode's saved `always` reply. In **Allow all** mode every request is granted without a card; Codex turns also use approval policy `never` and `dangerFullAccess`. omp and Antigravity do not send approval requests. The mode applies from the next message.
 
-### Undo a turn
+### Review and undo a turn
 
-The chat worker records the project's working tree before and after every turn as a Git tree (tracked and untracked files, honoring `.gitignore`). It builds each tree from a private copy of the index and keeps it alive with a ref under `refs/workbench/checkpoints/`; the newest 80 are kept. The index, stash, branches and HEAD are never changed. Projects that are not Git repositories get no checkpoints. A reply that changed files shows "N files changed · Undo". Undo restores the files that turn changed and keeps files that changed again after the turn. Agent commits and the index stay as they are, so reverted files show up in Changes. The checkpoint is attached to the native reply during history sync, so Undo survives reopening the project.
+Tap **Review** below a reply to compare the Git working tree at the start and end of the turn. Use the arrows to move between files. This read-only view includes any concurrent edits made during the turn, but excludes later edits. Binary files and files larger than 1 MiB have no text preview. Long patches show the first 96 KiB or 2,000 lines, whichever comes first.
+
+**Undo** asks for confirmation. It restores files that still match the end of the turn and keeps later edits. Commits and staged changes stay intact. Use **Changes** to see the current working tree.
+
+The newest 80 snapshots live under `refs/workbench/checkpoints/`. Snapshots include tracked files and non-ignored untracked files. Keep private local files out of Git before starting chat. Storage cleanup removes checkpoint refs. Projects outside Git have no snapshots.
+
+### Document privacy
+
+For scans and screenshots, Google's bundled ML Kit recognizer reads Latin text on the device. Google receives usage and performance metrics, not the image or recognized text. See [ML Kit terms and privacy](https://developers.google.com/ml-kit/terms). Review the text before replacing the attachment. When you send a message, your CLI and its provider can receive the prompt and attached content.
 
 New chat starts a separate native conversation in the same workspace. Resume, including a literal `/resume` entered in the composer, opens the selected CLI's workspace-scoped history. Listing sessions does not change the active conversation. Switching preserves the draft and model settings. Workbench keeps up to 20 private local history snapshots within 8 MiB for attachment receipts; the CLI's original session history is not deleted when those local snapshots age out.
 
-The attachment icon imports private copies from Android's document picker. Review or remove each file before sending. Limits are eight files, 20 MiB per file and 40 MiB per message. Supported images use the selected CLI's native image input; text files provide explicit private paths. Antigravity's structured interface accepts text only, so it rejects native image attachments before sending. Unsupported formats produce errors rather than silently disappearing. Committed native message IDs preserve attachment previews across conversation handoff and resume.
+The attachment icon imports private copies from Android's document picker. Limits are eight files, 20 MiB per file and 40 MiB per message. Supported images use the selected CLI's native image input; text files provide explicit private paths. Workbench's Antigravity stream accepts text only. For a screenshot, choose **Switch CLI** to send the image with another engine, or **Extract text** to read it locally. For PDFs, choose **Extract text**. Check the preview, then tap **Use text** to replace just that draft attachment with a text file. Nothing sends until you tap Send. **Edit and resend** restores failed prompts and attachments into an empty draft.
+
+PDF extraction supports up to 25 pages and 128,000 characters. Android 15 and newer read embedded text first. Scanned pages, earlier Android versions and images use the bundled [ML Kit Latin-script recognizer](https://developers.google.com/ml-kit/vision/text-recognition/v2/android). Text recognition runs on the phone and may miss formatting or misread words. Check the names, numbers and page order before sending. Committed native message IDs preserve attachment previews across conversation handoff and resume.
 
 OpenCode uses its own console/Zen account and enabled models; Go is not required. Workbench waits for private, authenticated loopback-server plugin readiness before opening the CLI. It preserves plugins, accounts and sessions rather than disabling extensions to hide startup errors.
 

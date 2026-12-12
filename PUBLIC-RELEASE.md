@@ -8,11 +8,14 @@ Safzan Pirani's selected terminal JNI/view integration and diff parsing are dist
 
 ## Matching release materials
 
-Each release supplies three matching artifacts on the same download page:
+For 1.3.0, keep these files together on the release page:
 
-- The signed ARM64 APK.
-- `Workbench-v1.1.1-source.tar.gz`: exact application source, resources, native wrappers and Gradle build files at the release tag.
-- `Workbench-v1.1.1-third-party-sources.tar.gz`: covered dependency sources, build inputs, notices, manifests, checksums and relink evidence.
+- `Workbench-v1.3.0-arm64-v8a.apk`: signed ARM64 APK.
+- `Workbench-v1.3.0-source.tar.gz`: application source, resources, native wrappers and Gradle build files at the release commit.
+- `Workbench-v1.1.1-third-party-sources.tar.gz`: matching covered dependency sources, build inputs, notices, manifests, checksums and relink evidence. The filename reflects the original bundle version.
+- `SHA256SUMS-v1.3.0`: SHA-256 checksums for the release downloads.
+
+Google ML Kit Text Recognition 16.0.1 and its bundled model are resolved through Google Maven. They remain subject to [Google's ML Kit terms](https://developers.google.com/ml-kit/terms) and are not part of the open-source dependency archive.
 
 Recipients need both source archives. A GitHub-generated source archive alone does not contain the external covered sources. Keep the source assets available to the same recipients on equivalent terms, including after changing repository visibility. Other APK distribution channels must also provide the applicable source-delivery arrangement.
 

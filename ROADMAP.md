@@ -1,6 +1,6 @@
 # Roadmap
 
-Remaining work after the post-1.2.0 batch (see CHANGELOG "Unreleased" for what shipped).
+See the [changelog](CHANGELOG.md) for changes in 1.3.0.
 
 ## Agent chat
 

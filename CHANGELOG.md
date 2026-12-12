@@ -1,17 +1,23 @@
 # Changelog
 
-## Unreleased
+## 1.3.0
 
+- Tap Review under a reply to see the changes captured during that turn. Step through individual files without staging anything or mixing in later edits.
+- Undo keeps later edits to files with names like `[id].tsx` and preserves ignored files recreated after deletion. It no longer marks unrelated replies as undone. Partial restores show how many files were kept.
+- Workbench has matching light and dark themes, labeled project tabs, a shorter Home project list and a Workspace tools sheet. Chat has a full-width message field, editable starter prompts and Copy reply. Files offers a parent-folder button. Run keeps Output, History and Servers visible together.
+- Chat tables now scroll sideways. Wrapped cells have room to grow while the reply streams.
+- Chat checks attachments before sending. Extract and review text from PDFs and scans on your phone. For screenshots in Antigravity, extract text or switch CLI to send the picture.
+- Chat has one toolbar for the terminal, history and new conversations. The composer shrinks when the keyboard opens. Failed replies show a short explanation with expandable details instead of a second command banner.
 - Fix: OpenCode models with reasoning levels failed on "CLI default" with "did not select the exact requested model and variant". OpenCode reports its own default as variant `default`, which now counts as a match.
 - Approval notification: when the app is in the background, an agent's approval request posts a notification with Deny, Always and Allow. Allow and Always require the phone to be unlocked. The lock screen shows only "An agent is waiting for approval".
 - Tool log: each reply lists the tools it used (for example `shell  ls -a`) under a collapsed "N tool calls" row. OpenCode now reports real tool names and Claude Code reports its tool calls; the in-progress status shows the command. The live notification still shows only the tool name, never the command.
-- Failed replies offer "Edit and resend", which puts the prompt back in the composer without sending it.
+- Failed replies offer "Edit and resend", which restores the prompt and attachments without overwriting another draft or sending anything.
 - The composer says why Send is unavailable ("Syncing conversation…", "Reply in progress…", "Choose a model below").
 - Result banners (for example "Reverted 1 file…") clear after 10 seconds instead of staying on every screen.
 - Packages hides Debian packages that other installed packages depend on (such as `node-*` pulled in by npm), with a chip to show them. Filtering still searches everything.
 - Chat approval prompts: when Codex, Claude Code or OpenCode asks to run a command, edit files or get extra permissions, the reply shows the command or diff with Deny, Always and Allow. Previously Workbench declined every request and the turn failed. Declining is a normal outcome and does not fail the turn. The live notification says when a reply is waiting for approval.
 - Allow all mode, per project, from the shield button under the composer. Agents then run without asking; Codex runs with approval policy `never` and no sandbox. omp and Antigravity do not ask for approvals in either mode.
-- Undo an agent turn. Before and after each reply, Workbench records the project's working tree as a Git tree under `refs/workbench/checkpoints/` without touching the index, branches or HEAD. Replies that changed files show "N files changed · Undo"; Undo restores those files and keeps any you edited after the turn. Checkpoints follow their reply through history sync; the newest 80 are kept.
+- Undo a turn from the reply. Workbench keeps the newest 80 working-tree snapshots without changing the index, branches or HEAD.
 - In-app browser. Run's listening ports and a new Browser chip open pages inside Workbench, with back, forward, reload and the page's console. Console errors can be added to the project's chat draft. Chat links offer Open here or Other app. Plain HTTP is allowed only to `localhost`, `127.0.0.1` and `::1`.
 - Packages (Home and Commands). Installed lists the Debian packages you or Workbench added, npm and Bun globals and pipx Python apps, with a filter. Search covers Debian (`apt-cache search`), npm (registry search) and Python (exact PyPI name). Install and Remove run `apt-get`, `npm -g`, `bun remove -g` or `pipx` in a terminal so output stays visible; apt lists refresh first when older than a day, and pipx installs from Debian on first use. Packages Workbench depends on (Git, Python, OpenSSH, omp, OpenCode and the base system) show as Required and cannot be removed.
 - Storage (Home and Commands). Shows free space, the Debian home's size, package caches (Debian, npm, Bun, pnpm, pip, `~/.cache` entries) and per-project dependency and build folders (`node_modules`, `dist`, `build`, `target`, `.venv` and similar) with sizes, plus each project's undo checkpoints. Selected items are cleaned in one step and the screen reports the space freed. Cleanup accepts only items from the latest scan and never follows symlinks.
