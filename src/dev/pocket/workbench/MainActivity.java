@@ -14,7 +14,7 @@ import java.util.UUID;
 /** Command ownership remains outside composition; results survive activity recreation. */
 public final class MainActivity extends ComponentActivity {
     static final String HOME="/root";
-    static final int PANEL=0xff14171d, TEXT=0xffe4e7ee, ACCENT=0xff82b1ff;
+    static final int PANEL=0xff14171d, TEXT=0xffe4e7ee;
     SharedPreferences prefs;
     boolean registered;
     boolean toolsScreenVisible;

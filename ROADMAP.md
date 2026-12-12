@@ -1,6 +1,6 @@
 # Roadmap
 
-See the [changelog](CHANGELOG.md) for changes in 1.3.0.
+See the [changelog](CHANGELOG.md) for released changes.
 
 ## Agent chat
 

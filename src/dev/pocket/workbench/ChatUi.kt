@@ -497,10 +497,10 @@ internal object ChatUi {
                             }
                         }, enabled = canSend) {
                             Box(Modifier.size(34.dp).background(
-                                if (canSend) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                if (canSend) MaterialTheme.colorScheme.primaryFixed else MaterialTheme.colorScheme.surfaceContainerHighest,
                                 RoundedCornerShape(50)), contentAlignment = Alignment.Center) {
                                 Icon(Icons.Default.ArrowUpward, if (running) "Reply in progress" else "Send message", Modifier.size(20.dp),
-                                    tint = if (canSend) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                    tint = if (canSend) MaterialTheme.colorScheme.onPrimaryFixed else MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }

@@ -8,12 +8,12 @@ Safzan Pirani's selected terminal JNI/view integration and diff parsing are dist
 
 ## Matching release materials
 
-For 1.3.0, keep these files together on the release page:
+For 1.3.1, keep these files together on the release page:
 
-- `Workbench-v1.3.0-arm64-v8a.apk`: signed ARM64 APK.
-- `Workbench-v1.3.0-source.tar.gz`: application source, resources, native wrappers and Gradle build files at the release commit.
+- `Workbench-v1.3.1-arm64-v8a.apk`: signed ARM64 APK.
+- `Workbench-v1.3.1-source.tar.gz`: application source, resources, native wrappers and Gradle build files at the release commit.
 - `Workbench-v1.1.1-third-party-sources.tar.gz`: matching covered dependency sources, build inputs, notices, manifests, checksums and relink evidence. The filename reflects the original bundle version.
-- `SHA256SUMS-v1.3.0`: SHA-256 checksums for the release downloads.
+- `SHA256SUMS-v1.3.1`: SHA-256 checksums for the release downloads.
 
 Google ML Kit Text Recognition 16.0.1 and its bundled model are resolved through Google Maven. They remain subject to [Google's ML Kit terms](https://developers.google.com/ml-kit/terms) and are not part of the open-source dependency archive.
 

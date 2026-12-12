@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1 — 2026-12-12
+
+- Powder Blue replaces mint in both themes. New and Send use the same pale blue fill in light and dark mode. Links and selected tabs use deeper blue on light backgrounds for contrast.
+- The launcher icon and shortcuts keep their blue accent instead of following the wallpaper. The terminal cursor now matches the app.
+
 ## 1.3.0
 
 - Tap Review under a reply to see the changes captured during that turn. Step through individual files without staging anything or mixing in later edits.

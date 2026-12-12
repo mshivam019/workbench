@@ -67,36 +67,41 @@ object WorkbenchUi {
             labelLarge = labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp)
         )
     }
+    private val powderBlue = Color(0xffc7deed)
+    private val blueInk = Color(0xff142c3d)
+    private val deepBlue = Color(0xff295975)
     private val night = darkColorScheme(
-        primary = Color(0xff79e2bd), onPrimary = Color(0xff082e24),
-        primaryContainer = Color(0xff173d32), onPrimaryContainer = Color(0xffa0efd1),
-        secondary = Color(0xffb8dece), onSecondary = Color(0xff153a30),
-        secondaryContainer = Color(0xff20342f), onSecondaryContainer = Color(0xffb8f2dc),
-        tertiary = Color(0xff9cc7fb), tertiaryContainer = Color(0xff203549), onTertiaryContainer = Color(0xffc2ddff),
-        background = Color(0xff101213), surface = Color(0xff101213), surfaceDim = Color(0xff101213),
-        onBackground = Color(0xffebedee), onSurface = Color(0xffebedee), surfaceTint = Color(0xff79e2bd),
-        surfaceVariant = Color(0xff292e30), onSurfaceVariant = Color(0xffaab3b4),
-        surfaceContainerLowest = Color(0xff0a0c0d), surfaceContainerLow = Color(0xff16191a),
-        surfaceContainer = Color(0xff1b1f20), surfaceContainerHigh = Color(0xff24292b),
-        surfaceContainerHighest = Color(0xff303638), surfaceBright = Color(0xff363c3e),
-        outline = Color(0xff798485), outlineVariant = Color(0xff343a3b),
+        primary = powderBlue, onPrimary = blueInk, surfaceTint = powderBlue,
+        primaryFixed = powderBlue, onPrimaryFixed = blueInk,
+        primaryContainer = Color(0xff294455), onPrimaryContainer = Color(0xffdceefb),
+        secondary = Color(0xffb9cddb), onSecondary = Color(0xff1a3243),
+        secondaryContainer = Color(0xff223542), onSecondaryContainer = Color(0xffdeedf6),
+        tertiary = Color(0xffbac8f2), tertiaryContainer = Color(0xff303b56), onTertiaryContainer = Color(0xffdee4ff),
+        background = Color(0xff0f1318), surface = Color(0xff0f1318), surfaceDim = Color(0xff0f1318),
+        onBackground = Color(0xffecf0f4), onSurface = Color(0xffecf0f4),
+        surfaceVariant = Color(0xff29323b), onSurfaceVariant = Color(0xffafbcc7),
+        surfaceContainerLowest = Color(0xff090d12), surfaceContainerLow = Color(0xff151b21),
+        surfaceContainer = Color(0xff1b222a), surfaceContainerHigh = Color(0xff232c35),
+        surfaceContainerHighest = Color(0xff303b46), surfaceBright = Color(0xff36414b),
+        outline = Color(0xff81909b), outlineVariant = Color(0xff34414c),
         error = Color(0xffffa99f), errorContainer = Color(0xff412422), onErrorContainer = Color(0xffffccc6),
-        inverseSurface = Color(0xffebedee), inverseOnSurface = Color(0xff1b1f20), inversePrimary = Color(0xff00694f)
+        inverseSurface = Color(0xffecf0f4), inverseOnSurface = Color(0xff1b222a), inversePrimary = deepBlue
     )
     private val day = lightColorScheme(
-        primary = Color(0xff00694f), onPrimary = Color.White,
-        primaryContainer = Color(0xffd2f5e8), onPrimaryContainer = Color(0xff004632),
-        secondary = Color(0xff325e50), onSecondary = Color.White,
-        secondaryContainer = Color(0xffe2f3ec), onSecondaryContainer = Color(0xff154336),
-        tertiary = Color(0xff295c92), tertiaryContainer = Color(0xffdeecfc), onTertiaryContainer = Color(0xff123657),
-        background = Color(0xfffafbfa), surface = Color(0xfffafbfa), surfaceTint = Color(0xff00694f),
-        onBackground = Color(0xff181e20), onSurface = Color(0xff181e20),
-        surfaceVariant = Color(0xffe6ece9), onSurfaceVariant = Color(0xff56625f),
-        surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xfff4f7f6),
-        surfaceContainer = Color(0xffeff3f1), surfaceContainerHigh = Color(0xffe7edea),
-        surfaceContainerHighest = Color(0xffdce4e1), surfaceDim = Color(0xffdce4e1), surfaceBright = Color.White,
-        outline = Color(0xff75837f), outlineVariant = Color(0xffccd7d3),
-        inverseSurface = Color(0xff1b1f20), inverseOnSurface = Color(0xffebedee), inversePrimary = Color(0xff79e2bd)
+        primary = deepBlue, onPrimary = Color.White, surfaceTint = deepBlue,
+        primaryFixed = powderBlue, onPrimaryFixed = blueInk,
+        primaryContainer = powderBlue, onPrimaryContainer = blueInk,
+        secondary = Color(0xff405f73), onSecondary = Color.White,
+        secondaryContainer = Color(0xffdeedf6), onSecondaryContainer = Color(0xff1a3243),
+        tertiary = Color(0xff475b89), tertiaryContainer = Color(0xffe1e7ff), onTertiaryContainer = Color(0xff1a2b4c),
+        background = Color(0xfff9fbfd), surface = Color(0xfff9fbfd),
+        onBackground = Color(0xff141e26), onSurface = Color(0xff141e26),
+        surfaceVariant = Color(0xffe3ecf2), onSurfaceVariant = Color(0xff4d606d),
+        surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xfff3f7fa),
+        surfaceContainer = Color(0xffedf3f7), surfaceContainerHigh = Color(0xffe5edf3),
+        surfaceContainerHighest = Color(0xffd9e4ec), surfaceDim = Color(0xffd9e4ec), surfaceBright = Color.White,
+        outline = Color(0xff718290), outlineVariant = Color(0xffc7d4de),
+        inverseSurface = Color(0xff1b222a), inverseOnSurface = Color(0xffecf0f4), inversePrimary = powderBlue
     )
     internal fun appColors(dark: Boolean) = if (dark) night else day
 
@@ -142,8 +147,8 @@ object WorkbenchUi {
             topBar = { if (!chatOpen) TopAppBar(
                 title = { Column {
                     if (project.isEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Box(Modifier.size(30.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(9.dp)), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.Code, null, Modifier.size(21.dp), tint = MaterialTheme.colorScheme.onPrimary)
+                        Box(Modifier.size(30.dp).background(MaterialTheme.colorScheme.primaryFixed, RoundedCornerShape(9.dp)), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Code, null, Modifier.size(21.dp), tint = MaterialTheme.colorScheme.onPrimaryFixed)
                         }
                         Text("Workbench", style = MaterialTheme.typography.titleLarge)
                     } else {
@@ -334,7 +339,8 @@ object WorkbenchUi {
             item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val shape = RoundedCornerShape(12.dp)
-                    Button(onClick = onNew, enabled = !busy, modifier = Modifier.weight(1f), shape = shape, contentPadding = PaddingValues(6.dp)) {
+                    Button(onClick = onNew, enabled = !busy, modifier = Modifier.weight(1f), shape = shape, contentPadding = PaddingValues(6.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primaryFixed, contentColor = MaterialTheme.colorScheme.onPrimaryFixed)) {
                         Icon(Icons.Default.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(5.dp)); Text("New")
                     }
                     FilledTonalButton(onClick = onOpen, enabled = !busy, modifier = Modifier.weight(1f), shape = shape, contentPadding = PaddingValues(6.dp),
