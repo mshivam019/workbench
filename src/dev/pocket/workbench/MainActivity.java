@@ -373,10 +373,6 @@ public final class MainActivity extends ComponentActivity {
             if(!NativeAgentSession.respond(p,engine,turn,requestId,decision))runOnUiThread(()->message("This approval is no longer pending."));
         },"workbench-approval").start();
     }
-    void undoTurn(JSONObject checkpoint){
-        try{workspace("undo-turn",new JSONObject().put("before",checkpoint.getString("before")).put("after",checkpoint.getString("after")));}
-        catch(JSONException error){message(error.toString());}
-    }
     /** Notification direct reply: send()'s gates without UI. Main thread. Returns null once launched, else a short reason. Leaves the prompt draft alone. */
     static String sendReply(Context context,String p,String engine,String model,String thinkingLevel,String prompt){
         SharedPreferences prefs=context.getSharedPreferences(RuntimeService.PREFS,0);
@@ -490,6 +486,13 @@ public final class MainActivity extends ComponentActivity {
         if(!prefs.edit().remove("pending").remove("lastError").commit())throw new IOException("Could not persist the completed command result.");
         return true;
     }
+    private boolean chatErrorVisible(String p, String id, String engine) throws JSONException {
+        if (!p.equals(project()) || !"Chat".equals(prefs.getString("tab", "Chat")) || !engine.equals(stored("engine"))) return false;
+        JSONArray history = new JSONArray(prefs.getString(ChatStore.key(p), "[]"));
+        JSONObject reply = history.optJSONObject(history.length() - 1);
+        return reply != null && (id + ":assistant").equals(reply.optString("id")) && !reply.optString("error").isEmpty();
+    }
+
     private void consumeMain(){
         String id=prefs.getString("pending","");if(id.isEmpty())return;
         String resultDetails="";
@@ -559,6 +562,10 @@ public final class MainActivity extends ComponentActivity {
                     edit.putString("engineInventoryError",error).putString("lastError",error);
                 }
             }
+            else if(kind.equals("chat") && (ok || chatErrorVisible(p, id, job.optString("engine")))){
+                // Keep the command banner as a fallback only if the reply couldn't display its error.
+                edit.remove("lastError");
+            }
             else if(!ok)edit.putString("lastError",value);
             else if(kind.equals("tools")||kind.equals("ssh")||kind.equals("browser")||kind.equals("packages")||kind.equals("storage")){
                 JSONObject result=new JSONObject(out);
@@ -595,11 +602,8 @@ public final class MainActivity extends ComponentActivity {
                     if(result.has("changes"))edit.putString("workspace:changes:"+p,result.getJSONObject("changes").toString());
                     if(result.has("output"))edit.putString("notice",result.getString("output"));
                     if(op.equals("delete"))forgetProject(result.getString("deleted"),false,edit);
-                    if(op.equals("undo-turn")&&!result.optString("after").isEmpty())ChatStore.undone(prefs,p,result.getString("after"),edit);
+                    if(op.equals("undo-turn"))ChatStore.undone(prefs,p,result,edit);
                 }
-                edit.remove("lastError");
-            }else if(kind.equals("chat")){
-                // RuntimeService has already durably published the structured final reply.
                 edit.remove("lastError");
             }else edit.putString(kind+":"+p,value);
             if(!edit.commit())throw new IOException("Could not persist the completed command result.");

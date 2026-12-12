@@ -13,6 +13,7 @@ ASSETS = Path(__file__).resolve().parents[1] / "assets"
 sys.path.insert(0, str(ASSETS))
 import chat
 import checkpoints
+import workspace
 import claude_runtime as claude
 import codex_runtime as codex
 
@@ -124,6 +125,64 @@ class WorkerApprovalTest(unittest.TestCase):
 
 
 class CheckpointUndoTest(unittest.TestCase):
+    def test_review_uses_frozen_snapshots_and_literal_paths_without_staging(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repository(directory)
+            root = Path(directory)
+            page = root / "[id].tsx"
+            page.write_text("original\n")
+            before = checkpoints.snapshot(directory)
+            page.write_text("agent change\n")
+            (root / "i.tsx").write_text("unrelated file\n")
+            after = checkpoints.snapshot(directory)
+            page.write_text("my newer change\n")
+            git(directory, "add", "--", "kept.txt", "i.tsx")
+            staged = git(directory, "diff", "--cached")
+            request = dict(op="review-turn", project=directory, before=before, after=after)
+            first = workspace.main(dict(request, index=0))
+            self.assertEqual((first["path"], first["count"]), ("[id].tsx", 2))
+            self.assertIn("-original\n+agent change", first["diff"])
+            self.assertNotIn("unrelated file", first["diff"])
+            self.assertNotIn("my newer change", first["diff"])
+            self.assertIn("+unrelated file", workspace.main(dict(request, index=1))["diff"])
+            with self.assertRaisesRegex(ValueError, "Choose a file"):
+                workspace.main(dict(request, index=-1))
+            self.assertEqual(staged, git(directory, "diff", "--cached"))
+            self.assertEqual(page.read_text(), "my newer change\n")
+            self.assertEqual(checkpoints.undo(directory, before, after), (["i.tsx"], ["[id].tsx"]))
+            self.assertEqual(page.read_text(), "my newer change\n")
+
+    def test_undo_keeps_a_recreated_ignored_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repository(directory)
+            root = Path(directory)
+            path = root / "local.txt"
+            path.write_text("before\n")
+            before = checkpoints.snapshot(directory)
+            path.unlink()
+            (root / ".gitignore").write_text("local.txt\n")
+            after = checkpoints.snapshot(directory)
+            path.write_text("new local work\n")
+            result = workspace.main(dict(op="undo-turn", project=directory, before=before, after=after, messageId="reply"))
+            self.assertEqual(result["messageId"], "reply")
+            self.assertEqual(result["skipped"], ["local.txt"])
+            self.assertEqual(path.read_text(), "new local work\n")
+
+    def test_review_handles_binary_and_oversized_files_and_bounds_long_diffs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repository(directory)
+            root = Path(directory)
+            before = checkpoints.snapshot(directory)
+            (root / "a.bin").write_bytes(b"\0binary")
+            (root / "b.txt").write_text("large" * 220000)
+            (root / "c.txt").write_text("line\n" * 3000)
+            after = checkpoints.snapshot(directory)
+            self.assertIn("Binary", checkpoints.review(directory, before, after, 0)["note"])
+            self.assertIn("1 MiB", checkpoints.review(directory, before, after, 1)["note"])
+            partial = checkpoints.review(directory, before, after, 2)
+            self.assertTrue(partial["truncated"])
+            self.assertLessEqual(len(partial["diff"].splitlines()), 2000)
+
     def test_undo_restores_turn_changes_and_keeps_later_user_edits(self):
         with tempfile.TemporaryDirectory() as directory:
             repository(directory)

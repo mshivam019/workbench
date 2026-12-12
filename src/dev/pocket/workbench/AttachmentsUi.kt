@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -31,10 +32,84 @@ import java.util.Locale
 
 /** Attachment previews read only the bounded private copies, never the provider's source. */
 internal object AttachmentsUi {
-    @Composable fun Composer(a: MainActivity, project: String, attachments: JSONArray, copying: Boolean, enabled: Boolean) {
-        Rows(a, attachments, enabled && !copying) { path -> ChatAttachments.remove(a, project, path) }
+    fun blocked(attachments: JSONArray, engine: String): JSONObject? {
+        for (index in 0 until attachments.length()) {
+            val item = attachments.getJSONObject(index)
+            if (AttachmentPolicy.action(item.getString("mime"), engine) != AttachmentPolicy.Action.SEND) return item
+        }
+        return null
+    }
+
+    @Composable fun Composer(a: MainActivity, project: String, attachments: JSONArray, blocked: JSONObject?, engine: String,
+                             enabled: Boolean, chooseEngine: () -> Unit) {
+        Rows(a, attachments, enabled) { path -> ChatAttachments.remove(a, project, path) }
         val error = ChatAttachments.error(a, project)
         if (error.isNotBlank()) Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        if (blocked == null) return
+        val action = AttachmentPolicy.action(blocked.getString("mime"), engine)
+        val name = blocked.optString("name")
+        val switchable = action == AttachmentPolicy.Action.IMAGE_TEXT &&
+            AttachmentPolicy.action(blocked.getString("mime"), "omp") == AttachmentPolicy.Action.SEND
+        val message = when {
+            action == AttachmentPolicy.Action.UNSUPPORTED -> "Remove $name. Chat accepts text, code, PDFs and images."
+            action == AttachmentPolicy.Action.PDF_TEXT -> "Review the PDF text before sending."
+            switchable -> "Antigravity needs text. Switch CLI to send the picture."
+            else -> "This image format needs text extraction. To send the picture, use PNG, JPEG, GIF or WebP."
+        }
+        Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (action == AttachmentPolicy.Action.UNSUPPORTED) return
+        Text("Text stays on this device until you send it. Google receives ML Kit usage and performance metrics.",
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        var extracting by remember(project, blocked.optString("path")) { mutableStateOf(false) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilledTonalButton(onClick = { extracting = true }, enabled = enabled, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                Text("Extract text")
+            }
+            if (switchable) TextButton(onClick = chooseEngine, enabled = enabled) { Text("Switch CLI") }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        if (extracting) Extract(a, project, blocked, action == AttachmentPolicy.Action.PDF_TEXT) { extracting = false }
+    }
+
+    @Composable private fun Extract(context: Context, project: String, entry: JSONObject, pdf: Boolean, close: () -> Unit) {
+        val path = entry.getString("path")
+        val result by produceState<PreviewData?>(null, path) {
+            value = withContext(Dispatchers.IO) {
+                try {
+                    PreviewData(text = AttachmentText.read(ChatAttachments.privateFile(context, path), pdf))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: SecurityException) {
+                    PreviewData(note = "Cannot open this file. For a protected PDF, choose an unlocked copy.")
+                } catch (error: Exception) {
+                    PreviewData(note = error.message ?: "Could not extract text. Try another file.")
+                }
+            }
+        }
+        val text = result?.text
+        AlertDialog(
+            onDismissRequest = close,
+            title = { Text("Review extracted text") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(entry.optString("name"), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                    when {
+                        result == null -> { Loading.Spinner(size = 24.dp); Text("Reading on this device…") }
+                        text == null -> Text(result!!.note, color = MaterialTheme.colorScheme.error)
+                        else -> {
+                            Text("Check names and numbers. Only this text will replace the attachment in your draft.", style = MaterialTheme.typography.bodySmall)
+                            SelectionContainer(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                                Text(text, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (text != null) TextButton(onClick = { ChatAttachments.useText(context, project, entry, text); close() }) { Text("Use text") }
+            },
+            dismissButton = { TextButton(onClick = close) { Text("Cancel") } }
+        )
     }
 
     @Composable fun Review(context: Context, attachments: JSONArray) {

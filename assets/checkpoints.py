@@ -75,8 +75,8 @@ def _prune(root):
         _git(root, "update-ref", "-d", ref)
 
 
-def _diff(root, old, new, paths=()):
-    output = _git(root, "diff-tree", "-r", "-z", "--no-renames", "--name-status", old, new, "--", *paths)
+def _diff(root, old, new):
+    output = _git(root, "diff-tree", "-r", "-z", "--no-renames", "--name-status", old, new, "--")
     fields = output.decode(errors="surrogateescape").split("\0")
     return [{"status": fields[i], "path": fields[i + 1]} for i in range(0, len(fields) - 1, 2)]
 
@@ -92,7 +92,7 @@ def _entries(root, tree, paths):
     """Mode and blob ID for each of `paths` present in `tree`."""
     found = {}
     for start in range(0, len(paths), 200):
-        output = _git(root, "ls-tree", "-r", "-z", "--full-tree", tree, "--", *paths[start:start + 200])
+        output = _git(root, "--literal-pathspecs", "ls-tree", "-r", "-z", "--full-tree", tree, "--", *paths[start:start + 200])
         for row in output.decode(errors="surrogateescape").split("\0"):
             if row:
                 meta, name = row.split("\t", 1)
@@ -110,25 +110,64 @@ def _inside(root, name):
     return path
 
 
-def undo(project, before, after):
-    """Restores the files a turn changed (before → after), skipping files edited since.
-
-    Returns (restored paths, skipped paths). Commits and the index are left alone.
-    """
+def _turn(project, before, after):
     root = _root(project)
     if root is None:
-        raise ValueError("Undo needs a Git project.")
+        raise ValueError("Turn history needs a Git project.")
     root = root.resolve()
     for value in (before, after):
         if not isinstance(value, str) or len(value) not in (40, 64) or any(c not in "0123456789abcdef" for c in value):
             raise ValueError("The turn checkpoint is invalid.")
         if subprocess.run(["git", "cat-file", "-e", value + "^{tree}"], cwd=root, capture_output=True, timeout=TIMEOUT).returncode != 0:
-            raise ValueError("This turn's checkpoint was removed (Storage cleanup), so it cannot be undone.")
-    turn = [row["path"] for row in _diff(root, before, after)]
+            raise ValueError("This turn's checkpoint was removed (Storage cleanup).")
+    return root, _diff(root, before, after)
+
+
+def review(project, before, after, index):
+    """Read one historical file, never the live worktree or index."""
+    root, files = _turn(project, before, after)
+    if type(index) is not int or not 0 <= index < len(files):
+        raise ValueError("Choose a file from this turn.")
+    row = files[index]
+    path = row["path"]
+    result = dict(row, before=before, after=after, index=index, count=len(files))
+    # Bound Git's input before materializing a patch on a phone. The JSON
+    # transport also expands control characters and non-ASCII text.
+    for tree in (before, after):
+        entry = _git(root, "--literal-pathspecs", "ls-tree", "-l", tree, "--", path)
+        if entry:
+            meta = entry.split(b"\t", 1)[0].split()
+            if meta[1] == b"tree":
+                return dict(result, note="A file and directory replaced each other. Review the individual paths.")
+            size = meta[-1]
+            if size.isdigit() and int(size) > 1024 * 1024:
+                return dict(result, note="File larger than 1 MiB. Preview unavailable.")
+    patch = _git(root, "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv",
+                 "--no-color", "--no-renames", before, after, "--", path)
+    if b"\nBinary files " in patch:
+        return dict(result, note="Binary file. No text preview.")
+    if b"\n@@ " not in patch:
+        return dict(result, note="No text changes. Only file metadata or an empty file changed.")
+    preview = patch[:96 * 1024]
+    if preview.count(b"\n") >= 2000:
+        preview = b"".join(preview.splitlines(keepends=True)[:2000])
+    return dict(result, diff=preview.decode(errors="replace"), truncated=len(patch) > len(preview))
+
+
+def undo(project, before, after):
+    """Restore only unchanged paths, leaving the user's index and commits alone."""
+    root, files = _turn(project, before, after)
+    turn = [row["path"] for row in files]
     if not turn:
         return [], []
     current = _tree(root)
-    edited = {row["path"] for row in _diff(root, after, current, turn)}
+    edited = {row["path"] for row in _diff(root, after, current)}
+    edited.intersection_update(turn)
+    # An ignored replacement is invisible to a new snapshot. Never overwrite
+    # it when undo would otherwise recreate a deleted file.
+    for row in files:
+        if row["status"] == "D" and os.path.lexists(root / row["path"]):
+            edited.add(row["path"])
     targets = [name for name in turn if name not in edited]
     original = _entries(root, before, targets)
     restored = []

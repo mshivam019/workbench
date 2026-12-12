@@ -46,6 +46,7 @@ internal object ChangesUi {
         var gitMode by rememberSaveable(project) { mutableStateOf("") }
         var pendingHunk by remember(project) { mutableIntStateOf(-1) }
         val staged = state.objects("staged"); val unstaged = state.objects("unstaged")
+        val refreshFailed = !a.prefs.getString("lastError", "").isNullOrBlank()
         val diff = remember(revision, project) { currentDiff(a) }
         LaunchedEffect(busy) { if (!busy) pendingHunk = -1 }
         BackHandler(selected) { selected = false }
@@ -70,15 +71,37 @@ internal object ChangesUi {
                 GitActionsUi.Actions(a, project, state, busy, gitMode, { gitMode = it })
                 LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 12.dp)) {
                     listOf("Staged" to staged, "Changes" to unstaged).forEach { (title, rows) ->
+                        if (rows.isEmpty()) return@forEach
                         item { Surface(color = MaterialTheme.colorScheme.surfaceContainer) { Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) { Text("$title · ${rows.size}", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge); TextButton(onClick = { a.workspace(if (title == "Staged") "unstage" else "stage", request("paths" to JSONArray(rows.flatMap { r -> val ps = r.getJSONArray("paths"); (0 until ps.length()).map { ps.getString(it) } }.distinct()))) }, enabled = rows.isNotEmpty() && !busy) { Text(if (title == "Staged") "Unstage all" else "Stage all") } } } }
                         items(rows, key = { title + it.getString("path") }) { row ->
                             ListItem(headlineContent = { Text(row.getString("path"), maxLines = 2) }, supportingContent = { Text(row.getString("status"), fontFamily = FontFamily.Monospace) }, leadingContent = { Icon(Icons.Default.Description, null) }, trailingContent = { IconButton(onClick = { a.workspace(if (title == "Staged") "unstage" else "stage", request("paths" to row.getJSONArray("paths"))) }, enabled = !busy) { Icon(if (title == "Staged") Icons.Default.RemoveCircleOutline else Icons.Default.AddCircleOutline, if (title == "Staged") "Unstage ${row.getString("path")}" else "Stage ${row.getString("path")}") } }, modifier = Modifier.clickable(enabled = !busy) { selected = true; a.save("workspace:diff", ""); a.workspace("diff", request("path" to row.getString("path"), "paths" to row.getJSONArray("paths"), "staged" to (title == "Staged"))) })
                         }
                     }
-                    if (staged.isEmpty() && unstaged.isEmpty() && state.has("branch")) item { Text("Working tree clean", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    if (staged.isEmpty() && unstaged.isEmpty() && state.has("branch")) item {
+                        Column(Modifier.fillParentMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) {
+                            when {
+                                busy -> Loading.Spinner()
+                                refreshFailed -> {
+                                    Icon(Icons.Default.History, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("Last saved status", style = MaterialTheme.typography.titleMedium)
+                                    Text("Refresh to check for local edits.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                else -> {
+                                    Icon(Icons.Default.CheckCircleOutline, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.primary)
+                                    Text("Working tree clean", style = MaterialTheme.typography.titleMedium)
+                                    Text("No local edits to stage or commit.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
                 }
                 Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { commit = true }, enabled = staged.isNotEmpty() && !busy, modifier = Modifier.weight(1f)) { Icon(Icons.Default.Check, null); Text("Commit · ${staged.size}") }
+                    if (staged.isNotEmpty()) Button(onClick = { commit = true }, enabled = !busy, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.Check, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Commit · ${staged.size}")
+                    } else Text(if (unstaged.isEmpty()) state.optString("branch") else "Stage files to commit",
+                        Modifier.weight(1f).align(Alignment.CenterVertically).padding(start = 4.dp), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (state.optJSONArray("remotes")?.length() == 0) FilledTonalButton(onClick = publish, enabled = !busy) { Text("Publish") }
                     else {
                         val ahead = state.optInt("ahead")
@@ -91,9 +114,15 @@ internal object ChangesUi {
     }
 
     /** Unified diff rows. With [hunkIds] matching the diff's hunks, each hunk header offers [hunkLabel]. */
-    @Composable private fun DiffPreview(diff: String, modifier: Modifier, hunkIds: List<String>, hunkLabel: String, busy: Boolean, pendingHunk: Int, onHunk: (Int) -> Unit) {
+    @Composable fun DiffPreview(diff: String, modifier: Modifier, hunkIds: List<String> = emptyList(), hunkLabel: String = "",
+                                busy: Boolean = false, pendingHunk: Int = -1, onHunk: ((Int) -> Unit)? = null) {
         val rows = remember(diff) { DiffLines.parse(diff) }
-        val hunkIndex = remember(rows) { var n = -1; rows.map { if (it.kind == DiffLines.Kind.HUNK) ++n else n } }
+        val hunkIndex = remember(rows, hunkIds.isEmpty()) {
+            if (hunkIds.isEmpty()) emptyList() else {
+                var n = -1
+                rows.map { if (it.kind == DiffLines.Kind.HUNK) ++n else n }
+            }
+        }
         val actionable = hunkIds.isNotEmpty() && hunkIds.size == hunkIndex.lastOrNull()?.plus(1)
         val dark = isSystemInDarkTheme()
         val addedBackground = if (dark) Color(0xff173b24) else Color(0xffdafbe1)
@@ -109,7 +138,7 @@ internal object ChangesUi {
                     val removed = row.kind == DiffLines.Kind.REMOVE
                     val background = when { added -> addedBackground; removed -> removedBackground; hunk -> MaterialTheme.colorScheme.surfaceContainerHigh; else -> Color.Transparent }
                     val foreground = when { added -> addedForeground; removed -> removedForeground; hunk -> MaterialTheme.colorScheme.primary; else -> MaterialTheme.colorScheme.onSurface }
-                    if (hunk && actionable) {
+                    if (hunk && actionable && onHunk != null) {
                         val index = hunkIndex[position]
                         Row(Modifier.fillMaxWidth().background(background).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             SelectionContainer(Modifier.weight(1f)) { Text(row.text, fontFamily = FontFamily.Monospace, fontSize = 13.sp, color = foreground, softWrap = true) }

@@ -12,8 +12,8 @@ android {
         applicationId = "dev.pocket.workbench"
         minSdk = 30
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.2.0"
+        versionCode = 8
+        versionName = "1.3.0"
         ndk { abiFilters += "arm64-v8a" }
     }
     sourceSets["main"].apply {
@@ -69,6 +69,7 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.activity:activity-compose:1.11.0")
+    implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("io.github.Rosemoe.sora-editor:editor:0.23.6")
     implementation("io.github.Rosemoe.sora-editor:language-textmate:0.23.6")
     implementation("io.github.Rosemoe.sora-editor:editor-lsp:0.23.6")

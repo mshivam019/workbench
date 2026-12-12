@@ -53,7 +53,7 @@ class ShareActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val dark = isSystemInDarkTheme()
-            val colors = remember(dark) { WorkbenchUi.appColors(this, dark) }
+            val colors = WorkbenchUi.appColors(dark)
             MaterialExpressiveTheme(colorScheme = colors) { Screen() }
         }
     }

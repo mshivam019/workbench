@@ -1,10 +1,17 @@
 package dev.pocket.workbench
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
@@ -17,14 +24,25 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -36,6 +54,19 @@ import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
+
+@Composable internal fun BranchMark() {
+    val ink = MaterialTheme.colorScheme.primary
+    Canvas(Modifier.size(13.dp)) {
+        val unit = size.width / 16
+        val stroke = unit * 1.6f
+        drawLine(ink, Offset(4 * unit, 4 * unit), Offset(4 * unit, 10 * unit), stroke)
+        drawLine(ink, Offset(4 * unit, 10 * unit), Offset(12 * unit, 5 * unit), stroke)
+        drawCircle(ink, 1.8f * unit, Offset(4 * unit, 2.5f * unit), style = Stroke(stroke))
+        drawCircle(ink, 1.8f * unit, Offset(4 * unit, 12.5f * unit), style = Stroke(stroke))
+        drawCircle(ink, 1.8f * unit, Offset(12 * unit, 3 * unit), style = Stroke(stroke))
+    }
+}
 
 /** Project-scoped chat. Model choices come only from the selected CLI's native catalog. */
 internal object ChatUi {
@@ -83,9 +114,9 @@ internal object ChatUi {
         else ""
     }
 
-    @Composable fun Screen(a: MainActivity, busy: Boolean, onTools: () -> Unit) {
+    @Composable fun Screen(a: MainActivity, busy: Boolean, branch: String, onCommands: () -> Unit, onTools: () -> Unit) {
         val project = a.project()
-        @Suppress("UNUSED_VARIABLE") val observed = rememberPrefsRevision(a)
+        val observed = rememberPrefsRevision(a)
         val inventoryRaw = a.prefs.getString("engineInventory", "") ?: ""
         val inventory = remember(inventoryRaw) { obj(inventoryRaw) }
         val inventoryKnown = inventory.optBoolean("ok") && inventory.optJSONArray("engines") != null
@@ -123,6 +154,7 @@ internal object ChatUi {
         val resumeCommand = prompt.trim() == "/resume"
         val attachments = ChatAttachments.draft(a, project)
         val copyingAttachments = ChatAttachments.isCopying(a, project)
+        val blockedAttachment = AttachmentsUi.blocked(attachments, engine)
         val enteredAt = remember(project) { System.currentTimeMillis() }
         var requestedEngines by remember { mutableStateOf(emptySet<String>()) }
         val catalogRaw = a.cachedModelCatalog(engine)
@@ -252,33 +284,58 @@ internal object ChatUi {
             }
         }
         var link by remember { mutableStateOf<String?>(null) }
-        var undo by remember { mutableStateOf<JSONObject?>(null) }
+        var undo by remember(project, engine) { mutableStateOf<JSONObject?>(null) }
+        var review by remember(project, engine) { mutableStateOf<JSONObject?>(null) }
         var permissionConfirm by remember { mutableStateOf(false) }
         val allowAll = MainActivity.permissionMode(a.prefs, project) == "all"
         Column(Modifier.fillMaxSize()) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically
-            ) {
-                FilterChip(selected = !terminalMode, onClick = { if (terminalMode) a.returnToNativeChat(engine) }, enabled = !handoff && !syncing && (!busy || running), label = { Text("Native chat") })
-                FilterChip(
-                    selected = terminalMode,
-                    onClick = {
-                        if (a.canStartChatTerminal(engine)) {
-                            if (selectedTerminalActive) a.openChatTerminal(engine, selectedModel, thinkingLevel) else terminalConfirm = true
-                        }
-                    },
-                    enabled = !handoff && !syncing && (!busy || running) && (selectedTerminalActive || (!terminalActive && available && choice != null)),
-                    label = { Text("Terminal") }, leadingIcon = { Icon(Icons.Default.Terminal, null) }
-                )
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = { resumeChooser = true }, enabled = engineInstalled && !busy && !handoff) {
-                    Icon(Icons.Default.History, "Resume conversation")
+            Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { a.onBackPressedDispatcher.onBackPressed() }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", Modifier.size(21.dp))
                 }
-                IconButton(onClick = { a.newChat(engine) }, enabled = engineInstalled && a.canNewChat(engine)) {
-                    Icon(Icons.Default.AddComment, "New chat")
+                Column(Modifier.weight(1f)) {
+                    Text(project.substringAfterLast('/'), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.3).sp)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        if (!terminalMode && branch.isNotBlank()) {
+                            BranchMark()
+                            Text(branch, Modifier.widthIn(max = 92.dp), color = MaterialTheme.colorScheme.primary,
+                                fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 16.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (engine.isNotBlank()) Text(
+                            (if (terminalMode) "Terminal · " else if (branch.isNotBlank()) "·  " else "") + engineName(engine),
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (terminalMode) {
+                    IconButton(onClick = { a.returnToNativeChat(engine) }, enabled = !handoff && !syncing && (!busy || running)) {
+                        Icon(Icons.AutoMirrored.Filled.Chat, "Return to chat", Modifier.size(20.dp))
+                    }
+                } else {
+                    IconButton(onClick = { resumeChooser = true }, enabled = engineInstalled && !busy && !handoff) {
+                        Icon(Icons.Default.History, "Resume conversation", Modifier.size(21.dp))
+                    }
+                    IconButton(onClick = { a.newChat(engine) }, enabled = engineInstalled && a.canNewChat(engine)) {
+                        Icon(Icons.Outlined.Edit, "New chat", Modifier.size(20.dp))
+                    }
+                }
+                Box {
+                    var menu by remember { mutableStateOf(false) }
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreHoriz, "More actions", Modifier.size(22.dp)) }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        if (!terminalMode) DropdownMenuItem(
+                            text = { Text("Open chat in terminal") }, leadingIcon = { Icon(Icons.Default.Terminal, null) },
+                            enabled = !handoff && !syncing && (!busy || running) && !terminalActive && available && choice != null,
+                            onClick = { menu = false; if (a.canStartChatTerminal(engine)) terminalConfirm = true }
+                        )
+                        DropdownMenuItem(text = { Text("Commands") }, leadingIcon = { Icon(Icons.Default.Search, null) },
+                            onClick = { menu = false; onCommands() })
+                    }
                 }
             }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f), thickness = 0.5.dp)
             if (handoff || syncing) Row(
                 Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -310,8 +367,9 @@ internal object ChatUi {
             } else {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 LazyColumn(
-                    state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp)
+                    state = list, modifier = Modifier.fillMaxSize().onSizeChanged { layoutRevision++ },
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     if (legacy.isNotBlank()) item(key = "legacy") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -321,18 +379,41 @@ internal object ChatUi {
                         }
                     }
                     if (history.isEmpty() && legacy.isBlank()) item(key = "empty") {
-                        Column(Modifier.padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Icon(Icons.Default.Forum, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.primary)
-                            Text("What are we working on?", style = MaterialTheme.typography.headlineSmall)
+                        Column(Modifier.fillParentMaxHeight().padding(horizontal = 8.dp), verticalArrangement = Arrangement.Center) {
+                            Icon(Icons.Default.Terminal, null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.primary)
+                            Text("Where should we start?", Modifier.padding(top = 12.dp, bottom = 16.dp),
+                                style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                            listOf("Explain this project" to "Explain how this project works and where I should start reading.",
+                                "Review my changes" to "Review my uncommitted changes for bugs and missing tests.",
+                                "Find the test commands" to "Which commands should I run to test this project?").forEach { (title, draft) ->
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Row(Modifier.fillMaxWidth().clickable {
+                                    prompt = if (prompt.isBlank()) draft else "$prompt\n$draft"
+                                    a.save("prompt", prompt)
+                                }.heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                                    Icon(Icons.Default.NorthWest, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
                         }
                     }
                     itemsIndexed(history, key = { _, it -> it.optString("id") }) { index, message ->
                         val turn = message.optString("id").removeSuffix(":assistant")
-                        val asked = history.getOrNull(index - 1)?.takeIf { it.optString("role") == "user" }?.optString("text").orEmpty()
+                        val request = history.getOrNull(index - 1)?.takeIf { it.optString("role") == "user" }
+                        val asked = request?.optString("text").orEmpty()
+                        val files = request?.optJSONArray("attachments")
                         Message(message, onSize = { layoutRevision++ }, onLink = { link = it },
                             onApprove = { requestId, decision -> a.respondApproval(message.optString("engine"), turn, requestId, decision) },
-                            onUndo = if (!busy && !handoff && !running) ({ undo = it }) else null,
-                            onRetry = if (asked.isNotBlank()) ({ prompt = asked; a.save("prompt", asked) }) else null)
+                            onReview = if (!busy && !handoff && !running) ({ review = it }) else null,
+                            onUndo = if (!busy && !handoff && !running) ({ undo = message }) else null,
+                            onRetry = if (asked.isNotBlank() || (files?.length() ?: 0) > 0) ({
+                                if (prompt.isNotEmpty() || !ChatAttachments.restore(a, project, files ?: JSONArray())) {
+                                    a.message("Clear your draft or finish importing files before retrying.")
+                                } else {
+                                    prompt = asked
+                                    a.save("prompt", asked)
+                                }
+                            }) else null)
                     }
                 }
                 if (!follow && history.isNotEmpty()) FilledTonalIconButton(
@@ -340,71 +421,87 @@ internal object ChatUi {
                     modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp)
                 ) { Icon(Icons.Default.ArrowDownward, "Jump to latest message") }
             }
-            Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.large, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
-                Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+            val canSend = !busy && !handoff && !terminalActive && (if (resumeCommand) engineInstalled else
+                blockedAttachment == null && (prompt.isNotBlank() || attachments.length() > 0) && !copyingAttachments &&
+                    syncInitialized && historyReady && available && choice != null)
+            Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(20.dp),
+                border = BorderStroke(1.dp, if (keyboardOpen) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)) {
+                Column(Modifier.padding(horizontal = 5.dp, vertical = 2.dp)) {
                     if (!loadingCatalog && (setup.isNotBlank() || refreshError.isNotBlank())) {
                         TextButton(onClick = { chooser = true }) {
                             Text(setup.ifBlank { "Refresh failed · view details" }, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
                         }
                     }
-                    AttachmentsUi.Composer(a, project, attachments, copyingAttachments, !busy && !handoff && !terminalActive)
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                    Column(Modifier.padding(horizontal = 8.dp)) {
+                        AttachmentsUi.Composer(a, project, attachments, blockedAttachment, engine,
+                            !busy && !handoff && !terminalActive && !copyingAttachments) { chooser = true }
+                    }
+                    BasicTextField(
+                        prompt, { prompt = it; a.save("prompt", it) },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 11.dp).heightIn(min = 40.dp).padding(top = 10.dp, bottom = 4.dp),
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 21.sp, color = MaterialTheme.colorScheme.onSurface),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), maxLines = if (keyboardOpen) 3 else 5,
+                        decorationBox = { field ->
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                if (prompt.isEmpty()) Text(when {
+                                    running -> "Draft a follow-up…"
+                                    syncing || (!historyReady && engineInstalled) -> "Syncing conversation…"
+                                    choice == null && engine.isNotBlank() -> "Choose a model"
+                                    history.isEmpty() -> "Ask about this project…"
+                                    else -> "Ask a follow-up…"
+                                }, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                field()
+                            }
+                        }
+                    )
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Box {
                             var attachMenu by remember { mutableStateOf(false) }
                             IconButton(
                                 onClick = { attachMenu = true },
                                 enabled = !busy && !handoff && !terminalActive && !copyingAttachments && attachments.length() < ChatAttachments.MAX_FILES
-                            ) { Icon(Icons.Default.AttachFile, "Attach files or images") }
+                            ) { Icon(Icons.Default.Add, "Attach files or images", Modifier.size(21.dp)) }
                             DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
                                 DropdownMenuItem(text = { Text("Photos") }, leadingIcon = { Icon(Icons.Default.PhotoLibrary, null) }, onClick = { attachMenu = false; ChatAttachments.pickPhotos(a) })
                                 DropdownMenuItem(text = { Text("Files") }, leadingIcon = { Icon(Icons.Default.Description, null) }, onClick = { attachMenu = false; ChatAttachments.pick(a) })
                             }
                         }
-                        TextField(
-                            prompt, { prompt = it; a.save("prompt", it) }, modifier = Modifier.weight(1f),
-                            placeholder = { Text(when {
-                                running -> "Reply in progress…"
-                                syncing || (!historyReady && engineInstalled) -> "Syncing conversation…"
-                                choice == null && engine.isNotBlank() -> "Choose a model below"
-                                else -> "Message"
-                            }) }, minLines = 1, maxLines = 4,
-                            colors = TextFieldDefaults.colors(
-                                focusedContainerColor = Color.Transparent,
-                                unfocusedContainerColor = Color.Transparent,
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent,
-                                disabledIndicatorColor = Color.Transparent
-                            )
-                        )
-                        FilledIconButton(onClick = {
+                        Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable(enabled = !terminalActive && !handoff) { chooser = true },
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(choice?.let { it.name + if (thinkingLevel.isBlank()) "" else " · $thinkingLevel" }
+                                ?: if (engine.isBlank()) "Choose CLI & model" else "Choose model",
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge,
+                                fontSize = 13.sp, modifier = Modifier.weight(1f, fill = false))
+                            Icon(Icons.Default.ExpandMore, "Choose CLI and model", Modifier.padding(start = 3.dp).size(16.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (loadingCatalog || loadingInventory || copyingAttachments || syncing || handoff)
+                            Loading.Spinner(Modifier.padding(horizontal = 4.dp), size = 16.dp)
+                        TextButton(onClick = { if (allowAll) a.save("permissions", "ask") else permissionConfirm = true },
+                            contentPadding = PaddingValues(horizontal = 6.dp)) {
+                            val tint = if (allowAll) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                            Icon(if (allowAll) Icons.Default.LockOpen else Icons.Outlined.Shield, null, Modifier.size(16.dp), tint = tint)
+                            Text(if (allowAll) "Allow all" else "Ask", Modifier.padding(start = 4.dp), style = MaterialTheme.typography.labelMedium, color = tint)
+                        }
+                        IconButton(onClick = {
                             if (resumeCommand) {
                                 resumeChooser = true
                                 prompt = ""
                                 a.save("prompt", "")
                             } else if (!ChatAttachments.isCopying(a, project)) {
                                 val accepted = ChatAttachments.draft(a, project)
-                                if (a.send(prompt.trim(), engine, selectedModel, thinkingLevel, accepted)) ChatAttachments.sent(a, project, accepted)
+                                if (AttachmentsUi.blocked(accepted, engine) == null && a.send(prompt.trim(), engine, selectedModel, thinkingLevel, accepted))
+                                    ChatAttachments.sent(a, project, accepted)
                             }
-                        }, enabled = !busy && !handoff && !terminalActive && (if (resumeCommand) engineInstalled else (prompt.isNotBlank() || attachments.length() > 0) && !copyingAttachments && syncInitialized && historyReady && available && choice != null)) {
-                            Icon(Icons.Default.ArrowUpward, if (running) "Reply in progress" else "Send message")
-                        }
-                    }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { chooser = true }, enabled = !terminalActive && !handoff, modifier = Modifier.weight(1f)) {
-                            Text(
-                                if (engine.isBlank()) "Choose CLI & model" else engineName(engine) + " · " + (choice?.name ?: "Choose model") + thinkingLevel.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty(),
-                                maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Icon(Icons.Default.ExpandMore, null, Modifier.size(18.dp))
-                        }
-                        if (loadingCatalog || loadingInventory || copyingAttachments || syncing || handoff || running)
-                            Loading.Spinner(Modifier.padding(horizontal = 4.dp), size = 18.dp)
-                        TextButton(onClick = { if (allowAll) a.save("permissions", "ask") else permissionConfirm = true }) {
-                            Icon(if (allowAll) Icons.Default.LockOpen else Icons.Default.Shield, null, Modifier.size(18.dp),
-                                tint = if (allowAll) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
-                            Text(if (allowAll) "Allow all" else "Ask", Modifier.padding(start = 4.dp), style = MaterialTheme.typography.labelMedium,
-                                color = if (allowAll) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                        }, enabled = canSend) {
+                            Box(Modifier.size(34.dp).background(
+                                if (canSend) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                RoundedCornerShape(50)), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.ArrowUpward, if (running) "Reply in progress" else "Send message", Modifier.size(20.dp),
+                                    tint = if (canSend) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
                 }
@@ -468,7 +565,11 @@ internal object ChatUi {
             confirmButton = { TextButton(onClick = { a.save("permissions", "all"); permissionConfirm = false }) { Text("Allow all") } },
             dismissButton = { TextButton(onClick = { permissionConfirm = false }) { Text("Cancel") } }
         )
-        undo?.let { checkpoint ->
+        review?.let { checkpoint ->
+            TurnReview(a, checkpoint, busy, observed) { review = null }
+        }
+        undo?.let { message ->
+            val checkpoint = message.getJSONObject("checkpoint")
             val files = rows(checkpoint.optJSONArray("files"))
             AlertDialog(
                 onDismissRequest = { undo = null },
@@ -483,20 +584,85 @@ internal object ChatUi {
                         if (checkpoint.optInt("count") > files.size) Text("…and ${checkpoint.optInt("count") - files.size} more", style = MaterialTheme.typography.bodySmall)
                     }
                 },
-                confirmButton = { TextButton(onClick = { undo = null; a.undoTurn(checkpoint) }, enabled = !a.busy()) { Text("Undo changes") } },
+                confirmButton = { TextButton(onClick = {
+                    undo = null
+                    a.workspace("undo-turn", turnRequest(checkpoint).put("messageId", message.getString("id")))
+                }, enabled = !busy && !handoff && !running) { Text("Undo changes") } },
                 dismissButton = { TextButton(onClick = { undo = null }) { Text("Cancel") } }
             )
         }
     }
 
-    @Composable private fun Message(message: JSONObject, onSize: () -> Unit, onLink: (String) -> Unit, onApprove: (String, String) -> Unit, onUndo: ((JSONObject) -> Unit)?, onRetry: (() -> Unit)?) {
+    private fun turnRequest(checkpoint: JSONObject) = JSONObject()
+        .put("before", checkpoint.getString("before")).put("after", checkpoint.getString("after"))
+
+    @Composable private fun TurnReview(a: MainActivity, checkpoint: JSONObject, busy: Boolean, revision: Int, close: () -> Unit) {
+        val count = checkpoint.getInt("count")
+        var index by remember(checkpoint) { mutableIntStateOf(0) }
+        val result = remember(revision, index) {
+            obj(a.stored("workspace:review-turn")).takeIf {
+                it.optString("before") == checkpoint.getString("before") &&
+                    it.optString("after") == checkpoint.getString("after") && it.optInt("index", -1) == index
+            }
+        }
+        fun load() = a.workspace("review-turn", turnRequest(checkpoint).put("index", index))
+        LaunchedEffect(index) { if (result == null) load() }
+        Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(Modifier.fillMaxSize()) {
+                Column(Modifier.safeDrawingPadding()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = close) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Close review") }
+                        Column(Modifier.weight(1f)) {
+                            Text("Turn changes", style = MaterialTheme.typography.titleMedium)
+                            Text("File ${index + 1} of $count · Read only", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        IconButton(onClick = { index-- }, enabled = !busy && index > 0) { Icon(Icons.Default.ChevronLeft, "Previous file") }
+                        IconButton(onClick = { index++ }, enabled = !busy && index + 1 < count) { Icon(Icons.Default.ChevronRight, "Next file") }
+                    }
+                    HorizontalDivider()
+                    if (result == null) {
+                        if (busy) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Loading.Spinner() }
+                        else Column(Modifier.padding(20.dp)) {
+                            Text("Could not read this snapshot. It may have expired or been removed in Storage.")
+                            TextButton(onClick = { load() }) { Text("Try again") }
+                        }
+                    } else {
+                        val change = when (result.optString("status")) { "A" -> "Added"; "D" -> "Deleted"; else -> "Modified" }
+                        Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+                            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                                Text(change, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                Text(result.getString("path"), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                if (result.optBoolean("truncated")) Text("Partial preview · 96 KiB or 2,000 lines max", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        if (result.has("note")) Text(result.getString("note"), Modifier.padding(16.dp))
+                        else ChangesUi.DiffPreview(result.getString("diff"), Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable private fun Message(message: JSONObject, onSize: () -> Unit, onLink: (String) -> Unit, onApprove: (String, String) -> Unit, onReview: ((JSONObject) -> Unit)?, onUndo: (() -> Unit)?, onRetry: (() -> Unit)?) {
         val user = message.optString("role") == "user"
         val status = message.optString("status")
         Column(Modifier.fillMaxWidth().onSizeChanged { onSize() }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (user) "You" else engineName(message.optString("engine", "Assistant")), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             val text = message.optString("text")
-            if (user && text.isNotEmpty()) SelectionContainer { Text(text, style = MaterialTheme.typography.bodyLarge) }
-            else if (text.isNotEmpty()) {
+            if (user) {
+                Surface(Modifier.align(Alignment.End).padding(start = 28.dp), color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(17.dp, 17.dp, 5.dp, 17.dp)) {
+                    Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                        if (text.isNotEmpty()) SelectionContainer { Text(text, fontSize = 15.sp, lineHeight = 21.sp, color = MaterialTheme.colorScheme.onSurface) }
+                        message.optJSONArray("attachments")?.let { AttachmentsUi.Review(androidx.compose.ui.platform.LocalContext.current, it) }
+                    }
+                }
+                return@Column
+            }
+            val tools = message.optJSONArray("tools").objectList()
+            if (tools.isNotEmpty()) ToolLog(tools)
+            if (text.isNotEmpty()) {
                 val foreground = MaterialTheme.colorScheme.onSurface.toArgb()
                 val accent = MaterialTheme.colorScheme.primary.toArgb()
                 val background = MaterialTheme.colorScheme.surfaceContainerHigh.toArgb()
@@ -509,35 +675,57 @@ internal object ChatUi {
             message.optJSONArray("attachments")?.let { attachments ->
                 AttachmentsUi.Review(androidx.compose.ui.platform.LocalContext.current, attachments)
             }
-            if (!user && status == "streaming") Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (status == "streaming") Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Loading.Spinner(size = 16.dp)
-                Text(message.optString("toolStatus").ifBlank { "Running…" }, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(message.optString("toolStatus").ifBlank { "${engineName(message.optString("engine"))} is working…" },
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (status == "complete" && text.isNotEmpty()) {
+                val context = LocalContext.current
+                var copied by remember(text) { mutableStateOf(false) }
+                LaunchedEffect(copied) { if (copied) { delay(1800); copied = false } }
+                Row(Modifier.heightIn(min = 40.dp).clickable {
+                    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Workbench reply", text))
+                    copied = true
+                }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val color = if (copied) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    Icon(if (copied) Icons.Default.Check else Icons.Default.ContentCopy, null, Modifier.size(15.dp), tint = color)
+                    Text(if (copied) "Copied" else "Copy reply", style = MaterialTheme.typography.labelMedium, color = color)
+                }
             }
             val approval = message.optJSONObject("approval")
-            if (!user && status == "streaming" && approval != null) Approval(approval, onApprove)
-            val tools = message.optJSONArray("tools").objectList()
-            if (!user && tools.isNotEmpty()) ToolLog(tools)
+            if (status == "streaming" && approval != null) Approval(approval, onApprove)
             val checkpoint = message.optJSONObject("checkpoint")
-            if (!user && status != "streaming" && checkpoint != null) {
+            if (status != "streaming" && checkpoint != null) {
                 val count = checkpoint.optInt("count")
                 val label = "$count file${if (count == 1) "" else "s"} changed"
-                if (checkpoint.optBoolean("undone")) Text("$label · undone", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                else Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(label, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    TextButton(onClick = { onUndo?.invoke(checkpoint) }, enabled = onUndo != null) {
+                val undone = checkpoint.optBoolean("undone")
+                val skipped = checkpoint.optInt("skipped")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(when { skipped > 0 -> "${count - skipped} reverted · $skipped kept"; undone -> "$label · undone"; else -> label },
+                        Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton(onClick = { onReview?.invoke(checkpoint) }, enabled = onReview != null) { Text("Review") }
+                    if (!undone) TextButton(onClick = { onUndo?.invoke() }, enabled = onUndo != null) {
                         Icon(Icons.AutoMirrored.Filled.Undo, null, Modifier.size(18.dp)); Text("Undo", Modifier.padding(start = 6.dp))
                     }
                 }
             }
             val error = message.optString("error")
-            if (!user && (error.isNotBlank() || status == "error" || status == "interrupted")) {
-                Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium) {
-                    Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = if (onRetry != null) 4.dp else 12.dp)) {
+            if (error.isNotBlank() || status == "error" || status == "interrupted") {
+                var details by remember(error) { mutableStateOf(false) }
+                var overflow by remember(error) { mutableStateOf(false) }
+                val reason = error.ifBlank { if (status == "interrupted") "This run was interrupted. Any partial response is shown above." else "The CLI could not finish this request." }
+                Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.ErrorOutline, "Reply failed", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.error)
+                    Column(Modifier.weight(1f)) {
                         SelectionContainer {
-                            Text(error.ifBlank { if (status == "interrupted") "This run was interrupted. Any partial response is shown above." else "The CLI could not finish this request." }, color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium)
+                            Text(reason, maxLines = if (details) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
+                                onTextLayout = { if (!details) overflow = it.hasVisualOverflow }, style = MaterialTheme.typography.bodyMedium)
                         }
-                        // Never resends by itself: the prompt goes back into the composer for review.
-                        if (onRetry != null) TextButton(onClick = onRetry, modifier = Modifier.align(Alignment.End)) { Text("Edit and resend", color = MaterialTheme.colorScheme.onErrorContainer) }
+                        Row {
+                            if (overflow) TextButton(onClick = { details = !details }) { Text(if (details) "Less" else "Details") }
+                            if (onRetry != null) TextButton(onClick = onRetry) { Text("Edit and resend") }
+                        }
                     }
                 }
             }

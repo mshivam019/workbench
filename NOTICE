@@ -24,6 +24,9 @@ Third-party components retain their own licenses and notices:
 - Eclipse TM4E, JDT annotations and LSP4J: their EPL and per-file notices,
   including any upstream dual-license options.
 - Markwon: Apache-2.0; CommonMark: BSD-2-Clause.
+- Google ML Kit Text Recognition and its bundled model: Google ML Kit terms,
+  https://developers.google.com/ml-kit/terms. Google receives performance
+  and usage metrics. Recognition runs on the device.
 - Joni and JCodings: MIT; Gson and SnakeYAML Engine: Apache-2.0.
 - TextMate grammars: MIT and TextMate Bundle License, as identified in
   assets/licenses/textmate-grammars.txt.

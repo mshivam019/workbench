@@ -46,7 +46,15 @@ final class ChatAttachments {
     private static String errorKey(String project) { return "attachmentError:" + project; }
 
     static synchronized JSONArray draft(Context c, String project) {
-        try { return new JSONArray(prefs(c).getString(key(project), "[]")); }
+        try {
+            JSONArray items = new JSONArray(prefs(c).getString(key(project), "[]"));
+            // Saved drafts and retried receipts may predate picker MIME normalization.
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.getJSONObject(i);
+                item.put("mime", AttachmentPolicy.mime(item.optString("name"), item.optString("mime")));
+            }
+            return items;
+        }
         catch (JSONException ignored) { return new JSONArray(); }
     }
     static synchronized boolean isCopying(Context c, String project) {
@@ -136,7 +144,7 @@ final class ChatAttachments {
             try {
                 List<SharedSource> sources = new ArrayList<>();
                 for (Uri uri : selected) sources.add(SharedSource.of(context, uri));
-                copy(context, project, sources);
+                copy(context, project, sources, null);
             } catch (IOException error) {
                 fail(context, project, "Nothing from this selection was attached. " + detail(error));
             } finally {
@@ -160,7 +168,7 @@ final class ChatAttachments {
         if (refused != null) { main.post(() -> done.accept(refused)); return; }
         COPIER.execute(() -> {
             boolean ok;
-            try { ok = copy(app, project, sources); }
+            try { ok = copy(app, project, sources, null); }
             finally { end(app, project); }
             String error = ok ? null : error(app, project);
             main.post(() -> done.accept(error));
@@ -172,9 +180,13 @@ final class ChatAttachments {
         if (COPYING.contains(project)) return "An attachment import is already running.";
         if (count == 0) return "No readable files were selected.";
         if (count + draft(context, project).length() > MAX_FILES) return "Choose at most 8 attachments in total. Nothing was imported.";
+        reserve(context, project);
+        return null;
+    }
+
+    private static void reserve(Context context, String project) {
         COPYING.add(project);
         prefs(context).edit().remove(errorKey(project)).putBoolean("attachmentCopying:" + project, true).apply();
-        return null;
     }
 
     private static synchronized void end(Context context, String project) {
@@ -182,14 +194,57 @@ final class ChatAttachments {
         prefs(context).edit().putBoolean("attachmentCopying:" + project, false).apply();
     }
 
+    /** Replace only the reviewed draft entry. History and the picker's original are never edited. */
+    static synchronized void useText(Context context, String project, JSONObject entry, String text) {
+        Context app = context.getApplicationContext();
+        String path = entry.optString("path");
+        JSONArray current = draft(app, project);
+        for (int i = 0; i < current.length(); i++) {
+            JSONObject original = current.optJSONObject(i);
+            if (original == null || !path.equals(original.optString("path"))) continue;
+            if (COPYING.contains(project)) { fail(app, project, "Wait for the current import to finish."); return; }
+            reserve(app, project);
+            COPIER.execute(() -> {
+                try {
+                    String name = original.optString("name", "attachment") + ".txt";
+                    if (copy(app, project, List.of(SharedSource.text(name, text)), path)
+                            && !original.optBoolean("fromHistory")) privateFile(app, path).delete();
+                } catch (IOException ignored) { /* The draft was saved; the old copy is already unavailable. */ }
+                finally { end(app, project); }
+            });
+            return;
+        }
+        fail(app, project, "This attachment is no longer in the draft.");
+    }
+
+    /** Reuse immutable chat receipts without giving the composer ownership of their files. */
+    static synchronized boolean restore(Context context, String project, JSONArray attachments) {
+        if (isCopying(context, project) || draft(context, project).length() != 0) return false;
+        try {
+            JSONArray restored = new JSONArray(attachments.toString());
+            for (int i = 0; i < restored.length(); i++) restored.getJSONObject(i).put("fromHistory", true);
+            prefs(context).edit().putString(key(project), restored.toString()).remove(errorKey(project)).apply();
+            return true;
+        } catch (JSONException error) {
+            fail(context, project, "Could not restore the attachment list.");
+            return false;
+        }
+    }
+
     /** Copies every source or none of them; failures are saved as the draft error. */
-    private static boolean copy(Context context, String project, List<SharedSource> sources) {
+    private static boolean copy(Context context, String project, List<SharedSource> sources, String replace) {
         List<File> created = new ArrayList<>();
         try {
             JSONArray additions = new JSONArray();
             long total = 0;
             JSONArray existing = draft(context, project);
-            for (int i = 0; i < existing.length(); i++) total += existing.getJSONObject(i).getLong("size");
+            int replacementIndex = -1;
+            for (int i = 0; i < existing.length(); i++) {
+                JSONObject item = existing.getJSONObject(i);
+                if (replace != null && replace.equals(item.getString("path"))) replacementIndex = i;
+                else total += item.getLong("size");
+            }
+            if (replace != null && replacementIndex < 0) throw new IOException("The draft changed. Review it again.");
             File root = new File(new AppRuntime(context).rootfs.getCanonicalFile(), ROOT.substring(1));
             if (!root.isDirectory() && !root.mkdirs()) throw new IOException("Could not create private attachment storage.");
             if (!root.getCanonicalFile().equals(root.getAbsoluteFile())) throw new IOException("Private attachment storage must not use symbolic links.");
@@ -198,8 +253,7 @@ final class ChatAttachments {
                 String name = source.safeName("attachment", 160);
                 if (source.size > MAX_FILE_BYTES || (source.size >= 0 && source.size > MAX_TOTAL_BYTES - total))
                     throw new IOException(name + " exceeds the 20 MiB per-file or 40 MiB total limit.");
-                String mime = source.mime;
-                if (mime == null || !mime.matches("[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+")) mime = "application/octet-stream";
+                String mime = AttachmentPolicy.mime(name, source.mime);
                 File target = new File(root, UUID.randomUUID() + "-" + name);
                 if (!target.createNewFile()) throw new IOException("Could not create a private attachment copy.");
                 created.add(target);
@@ -220,8 +274,9 @@ final class ChatAttachments {
                 additions.put(new JSONObject().put("path", ROOT + target.getName()).put("name", name).put("mime", mime).put("size", size));
             }
             synchronized (ChatAttachments.class) {
-                JSONArray next = draft(context, project);
-                for (int i = 0; i < additions.length(); i++) next.put(additions.getJSONObject(i));
+                JSONArray next = existing;
+                if (replacementIndex >= 0) next.put(replacementIndex, additions.getJSONObject(0));
+                else for (int i = 0; i < additions.length(); i++) next.put(additions.getJSONObject(i));
                 if (!prefs(context).edit().putString(key(project), next.toString()).remove(errorKey(project)).commit())
                     throw new IOException("Could not save the attachment draft. Please select the files again.");
             }
@@ -238,11 +293,15 @@ final class ChatAttachments {
     static synchronized void remove(Context context, String project, String path) {
         if (COPYING.contains(project)) return;
         JSONArray current = draft(context, project), next = new JSONArray();
+        boolean owned = false;
         for (int i = 0; i < current.length(); i++) {
             JSONObject entry = current.optJSONObject(i);
-            if (entry != null && !path.equals(entry.optString("path"))) next.put(entry);
+            if (entry == null) continue;
+            if (path.equals(entry.optString("path"))) owned = !entry.optBoolean("fromHistory");
+            else next.put(entry);
         }
         if (prefs(context).edit().putString(key(project), next.toString()).remove(errorKey(project)).commit()) {
+            if (!owned) return;
             Context app = context.getApplicationContext();
             COPIER.execute(() -> { try { privateFile(app, path).delete(); } catch (IOException ignored) {} });
         } else fail(context, project, "Could not remove the attachment from the saved draft.");

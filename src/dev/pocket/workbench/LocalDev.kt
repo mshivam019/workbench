@@ -5,6 +5,10 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.text.format.DateUtils
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -30,6 +34,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -161,27 +166,49 @@ internal object LocalDev {
         var pane by rememberSaveable(project) { mutableStateOf("Output") }
         val output = a.stored("run")
         fun fill(value: String) { command = value; a.save("command", value) }
-        Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Shortcuts(a, project, busy) { script -> fill(script); pane = "Output"; run(a, project, script) }
-            OutlinedTextField(command, { fill(it) }, Modifier.fillMaxWidth(), label = { Text("Shell command") }, minLines = 2, maxLines = 5,
-                trailingIcon = { if (command.isNotEmpty()) IconButton(onClick = { fill("") }) { Icon(Icons.Default.Close, "Clear command") } })
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = { pane = "Output"; run(a, project, command) }, enabled = command.isNotBlank() && !busy) { Icon(Icons.Default.PlayArrow, null); Text("Run command") }
-                if (busy) Loading.Spinner()
+        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextField(command, { fill(it) }, Modifier.weight(1f), placeholder = { Text("Shell command") }, maxLines = 4,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = TextFieldDefaults.colors(focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer, focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent),
+                    leadingIcon = { Text("$", fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.primary) },
+                    trailingIcon = if (command.isBlank()) null else ({ IconButton(onClick = { fill("") }) { Icon(Icons.Default.Close, "Clear command") } }))
+                if (busy) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Loading.Spinner() }
+                else FilledIconButton(onClick = { pane = "Output"; run(a, project, command) }, enabled = command.isNotBlank()) {
+                    Icon(Icons.Default.PlayArrow, "Run command")
+                }
             }
+            Shortcuts(a, project, busy) { script -> fill(script); pane = "Output"; run(a, project, script) }
             TestSummary(a, project, output, busy)
             val servers = TerminalPane.activeSessions().count { it.key.startsWith(serverPrefix(project)) }
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth().selectableGroup()) {
                 listOf("Output", "History", "Servers").forEach { name ->
-                    FilterChip(selected = pane == name, onClick = { pane = name },
-                        label = { Text(if (name == "Servers" && servers > 0) "Servers ($servers)" else name) })
+                    val active = pane == name
+                    Column(Modifier.weight(1f).selectable(active, role = Role.Tab) { pane = name }) {
+                        Box(Modifier.heightIn(min = 46.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Text(if (name == "Servers" && servers > 0) "Servers ($servers)" else name, style = MaterialTheme.typography.labelLarge,
+                                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        HorizontalDivider(thickness = 2.dp, color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
+                    }
                 }
             }
             when (pane) {
                 "History" -> History(a, project, busy, Modifier.weight(1f), { pane = "Output"; run(a, project, it) }, ::fill)
                 "Servers" -> Servers(a, project, Modifier.weight(1f))
-                else -> SelectionContainer(Modifier.weight(1f).verticalScroll(rememberScrollState()).fillMaxWidth()) {
-                    Text(output, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                else -> if (output.isBlank()) {
+                    Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Default.Terminal, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
+                        Text(if (busy) "Waiting for output…" else "Run a command to see output here.",
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                } else SelectionContainer(Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(12.dp))
+                    .verticalScroll(rememberScrollState()).padding(12.dp)) {
+                    Text(output, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp)
                 }
             }
         }

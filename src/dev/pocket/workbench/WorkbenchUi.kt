@@ -3,7 +3,6 @@ package dev.pocket.workbench
 import android.content.SharedPreferences
 import android.content.Context
 import android.content.res.Configuration
-import android.os.Build
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
@@ -14,6 +13,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -21,8 +22,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.NoteAdd
-import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.Difference
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -31,7 +35,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -49,37 +54,54 @@ object WorkbenchUi {
         activity.enableEdgeToEdge()
         activity.setContent {
             val dark=isSystemInDarkTheme()
-            val configuration=LocalConfiguration.current
-            val colors=remember(activity,configuration,dark) {appColors(activity,dark)}
-            MaterialExpressiveTheme(colorScheme=colors) {Workspace(activity)}
+            MaterialExpressiveTheme(colorScheme = appColors(dark), typography = type) { Workspace(activity) }
         }
     }
 
-    internal fun appColors(context:Context,dark:Boolean):ColorScheme {
-        val system=if(Build.VERSION.SDK_INT>=31) {
-            if(dark)dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        } else if(dark)darkColorScheme(primary=Color(0xff82b1ff)) else lightColorScheme()
-        val accents=system.copy(
-            primaryContainer=system.primary.copy(alpha=0.16f),onPrimaryContainer=system.primary,
-            secondaryContainer=system.primary.copy(alpha=0.12f),onSecondaryContainer=system.primary,
-            tertiaryContainer=system.primary.copy(alpha=0.08f),onTertiaryContainer=system.primary
-        )
-        // Preserve the chosen black/neutral dark surfaces; accents come from Material You.
-        return if(!dark)accents else accents.copy(
-            background = Color.Black, onBackground = Color(0xffe4e7ee),
-            surface = Color.Black, onSurface = Color(0xffe4e7ee),
-            surfaceVariant = Color(0xff252a34), onSurfaceVariant = Color(0xffc0c7d4),
-            surfaceDim = Color.Black, surfaceBright = Color(0xff292c33),
-            surfaceContainerLowest = Color.Black, surfaceContainerLow = Color(0xff0c0e12),
-            surfaceContainer = Color(0xff14171d), surfaceContainerHigh = Color(0xff1e222a),
-            surfaceContainerHighest = Color(0xff292e38),
-            inverseSurface = Color(0xffe4e7ee), inverseOnSurface = Color(0xff14171d),
-            outline = Color(0xff8992a2), outlineVariant = Color(0xff3e4654)
+    private val type = Typography().run {
+        copy(
+            titleLarge = titleLarge.copy(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp),
+            titleMedium = titleMedium.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp),
+            bodyLarge = bodyLarge.copy(fontSize = 15.sp, lineHeight = 22.sp, letterSpacing = 0.sp),
+            bodyMedium = bodyMedium.copy(lineHeight = 20.sp, letterSpacing = 0.sp),
+            labelLarge = labelLarge.copy(fontSize = 13.sp, letterSpacing = 0.sp)
         )
     }
+    private val night = darkColorScheme(
+        primary = Color(0xff79e2bd), onPrimary = Color(0xff082e24),
+        primaryContainer = Color(0xff173d32), onPrimaryContainer = Color(0xffa0efd1),
+        secondary = Color(0xffb8dece), onSecondary = Color(0xff153a30),
+        secondaryContainer = Color(0xff20342f), onSecondaryContainer = Color(0xffb8f2dc),
+        tertiary = Color(0xff9cc7fb), tertiaryContainer = Color(0xff203549), onTertiaryContainer = Color(0xffc2ddff),
+        background = Color(0xff101213), surface = Color(0xff101213), surfaceDim = Color(0xff101213),
+        onBackground = Color(0xffebedee), onSurface = Color(0xffebedee), surfaceTint = Color(0xff79e2bd),
+        surfaceVariant = Color(0xff292e30), onSurfaceVariant = Color(0xffaab3b4),
+        surfaceContainerLowest = Color(0xff0a0c0d), surfaceContainerLow = Color(0xff16191a),
+        surfaceContainer = Color(0xff1b1f20), surfaceContainerHigh = Color(0xff24292b),
+        surfaceContainerHighest = Color(0xff303638), surfaceBright = Color(0xff363c3e),
+        outline = Color(0xff798485), outlineVariant = Color(0xff343a3b),
+        error = Color(0xffffa99f), errorContainer = Color(0xff412422), onErrorContainer = Color(0xffffccc6),
+        inverseSurface = Color(0xffebedee), inverseOnSurface = Color(0xff1b1f20), inversePrimary = Color(0xff00694f)
+    )
+    private val day = lightColorScheme(
+        primary = Color(0xff00694f), onPrimary = Color.White,
+        primaryContainer = Color(0xffd2f5e8), onPrimaryContainer = Color(0xff004632),
+        secondary = Color(0xff325e50), onSecondary = Color.White,
+        secondaryContainer = Color(0xffe2f3ec), onSecondaryContainer = Color(0xff154336),
+        tertiary = Color(0xff295c92), tertiaryContainer = Color(0xffdeecfc), onTertiaryContainer = Color(0xff123657),
+        background = Color(0xfffafbfa), surface = Color(0xfffafbfa), surfaceTint = Color(0xff00694f),
+        onBackground = Color(0xff181e20), onSurface = Color(0xff181e20),
+        surfaceVariant = Color(0xffe6ece9), onSurfaceVariant = Color(0xff56625f),
+        surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xfff4f7f6),
+        surfaceContainer = Color(0xffeff3f1), surfaceContainerHigh = Color(0xffe7edea),
+        surfaceContainerHighest = Color(0xffdce4e1), surfaceDim = Color(0xffdce4e1), surfaceBright = Color.White,
+        outline = Color(0xff75837f), outlineVariant = Color(0xffccd7d3),
+        inverseSurface = Color(0xff1b1f20), inverseOnSurface = Color(0xffebedee), inversePrimary = Color(0xff79e2bd)
+    )
+    internal fun appColors(dark: Boolean) = if (dark) night else day
 
     @JvmStatic fun terminalColors(context:Context):IntArray {
-        val colors=appColors(context,context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK==Configuration.UI_MODE_NIGHT_YES)
+        val colors=appColors(context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK==Configuration.UI_MODE_NIGHT_YES)
         return intArrayOf(colors.surface.toArgb(),colors.onSurface.toArgb(),colors.primary.toArgb(),colors.surfaceContainerHigh.toArgb())
     }
 
@@ -114,12 +136,24 @@ object WorkbenchUi {
         val changes = obj(a.stored("workspace:changes"))
         LaunchedEffect(project,tab) { if(project.isNotEmpty() && !a.busy() && (tab=="Changes"||changes.length()==0)) a.workspace("changes", JSONObject()) }
         BackHandler(project.isNotEmpty()) {a.projects()}
+        val chatOpen = project.isNotEmpty() && tab == "Chat"
         Scaffold(
             modifier = Modifier.imePadding(),
-            topBar = { TopAppBar(
+            topBar = { if (!chatOpen) TopAppBar(
                 title = { Column {
-                    Text(if(project.isEmpty()) "Workbench" else project.substringAfterLast('/'), maxLines=1, overflow=TextOverflow.Ellipsis)
-                    if(project.isNotEmpty()) Text(changes.optString("branch", "Git project"), style=MaterialTheme.typography.labelMedium, color=MaterialTheme.colorScheme.primary)
+                    if (project.isEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(Modifier.size(30.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(9.dp)), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Code, null, Modifier.size(21.dp), tint = MaterialTheme.colorScheme.onPrimary)
+                        }
+                        Text("Workbench", style = MaterialTheme.typography.titleLarge)
+                    } else {
+                        Text(project.substringAfterLast('/'), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            BranchMark()
+                            Text(changes.optString("branch", "Git project"), style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                 } },
                 navigationIcon = { if(project.isNotEmpty()) IconButton(onClick={a.onBackPressedDispatcher.onBackPressed()}) { Icon(Icons.AutoMirrored.Filled.ArrowBack,"Back") } },
                 actions = {
@@ -133,21 +167,28 @@ object WorkbenchUi {
                         }
                     }
                     if(project.isEmpty()) Loading.BarAction(busy) { IconButton(onClick={a.workspace("projects",JSONObject())}) { Icon(Icons.Default.Refresh,"Refresh projects") } }
-                    IconButton(onClick={actions=true}) { Icon(Icons.Default.MoreVert,"Commands") }
+                    IconButton(onClick={actions=true}) { Icon(Icons.Default.MoreHoriz,"Commands") }
                 }
             ) },
             bottomBar = {
                 val keyboardVisible=WindowInsets.ime.getBottom(LocalDensity.current)>0
-                if(project.isNotEmpty()&&!keyboardVisible) Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(start=16.dp,end=16.dp,top=if(tab=="Chat")0.dp else 8.dp,bottom=4.dp)) {
-                    Surface(shape=RoundedCornerShape(32.dp),color=MaterialTheme.colorScheme.surfaceContainerHigh,tonalElevation=3.dp,shadowElevation=8.dp) {
-                        NavigationBar(containerColor=Color.Transparent,windowInsets=WindowInsets(0,0,0,0),modifier=Modifier.height(if(tab=="Chat")56.dp else 64.dp)) {
-                            listOf("Chat" to Icons.AutoMirrored.Filled.Chat,"Files" to Icons.Default.Folder,"Changes" to Icons.Default.Difference,"Run" to Icons.Default.Terminal).forEach { (name,icon) ->
-                                NavigationBarItem(selected=tab==name,onClick={a.select(name)},icon={
-                                    val count=(changes.objects("staged")+changes.objects("unstaged")).map {it.optString("path")}.distinct().size
-                                    TooltipBox(positionProvider=TooltipDefaults.rememberPlainTooltipPositionProvider(),tooltip={PlainTooltip {Text(name)}},state=rememberTooltipState()) {
-                                        BadgedBox(badge={if(name=="Changes"&&count>0)Badge {Text(count.toString())}}) {Icon(icon,name)}
-                                    }
-                                },alwaysShowLabel=false)
+                if (project.isNotEmpty() && !keyboardVisible) {
+                    val changed = remember(changes) {
+                        (changes.objects("staged") + changes.objects("unstaged")).map { it.optString("path") }.distinct().size
+                    }
+                    Row(Modifier.navigationBarsPadding().fillMaxWidth().selectableGroup().padding(horizontal = 8.dp, vertical = 3.dp)) {
+                        listOf("Chat" to Icons.Outlined.Forum, "Files" to Icons.Outlined.Folder,
+                            "Changes" to Icons.Outlined.Difference, "Run" to Icons.Outlined.Terminal).forEach { (name, icon) ->
+                            val selected = tab == name
+                            val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            Column(
+                                Modifier.weight(1f).heightIn(min = 50.dp).selectable(selected, role = Role.Tab) { a.select(name) },
+                                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
+                            ) {
+                                BadgedBox(badge = {
+                                    if (name == "Changes" && changed > 0) Badge(containerColor = MaterialTheme.colorScheme.primary) { Text(changed.toString()) }
+                                }) { Icon(icon, null, Modifier.size(20.dp), tint = tint) }
+                                Text(name, Modifier.padding(top = 2.dp), color = tint, style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
@@ -167,7 +208,7 @@ object WorkbenchUi {
             }
             if(project.isEmpty()) Projects(a,busy,TerminalPane.activeSessions().size+NativeAgentSession.activeSessions().size,{pickingFolder=true;utility="files"},{route->pickingFolder=false;utility=route}) {newProject=true}
             else when(tab) {
-                "Chat" -> ChatUi.Screen(a,busy){utility="tools"}
+                "Chat" -> ChatUi.Screen(a, busy, changes.optString("branch"), onCommands = { actions = true }) { utility = "tools" }
                 "Files" -> Files(a,project,busy)
                 "Changes" -> ChangesUi.Screen(a,project,changes,busy) {publish=true}
                 else -> LocalDev.Run(a)
@@ -231,6 +272,16 @@ object WorkbenchUi {
         }
     }
 
+    @Composable private fun SearchField(value: String, hint: String, update: (String) -> Unit) {
+        TextField(value, update, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(14.dp),
+            leadingIcon = { Icon(Icons.Default.Search, null, Modifier.size(20.dp)) },
+            trailingIcon = if (value.isBlank()) null else ({ IconButton(onClick = { update("") }) { Icon(Icons.Default.Close, "Clear search") } }),
+            placeholder = { Text(hint) }, colors = TextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent))
+    }
+
     @Composable private fun Projects(a:MainActivity,busy:Boolean,live:Int,onOpen:()->Unit,onUtility:(String)->Unit,onNew:()->Unit) {
         var query by rememberSaveable { mutableStateOf("") }
         var menuProject by remember {mutableStateOf<String?>(null)}
@@ -239,37 +290,73 @@ object WorkbenchUi {
         val paths=(strings(a.prefs.getString("projects","[]")?:"[]")+strings(a.prefs.getString("recent","[]")?:"[]")).distinct().filterNot {it in hidden}
         val last=a.prefs.getString("lastProject","")?.takeIf {it in paths}?:paths.firstOrNull()
         val error=a.prefs.getString("lastError","")?:""
-        val filtered=remember(paths,query){paths.map {it to matches(query,it)}.filter {it.second>=0}.sortedBy {it.second}}
-        LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(start=16.dp,end=16.dp,top=8.dp,bottom=24.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            if(query.isEmpty()&&last!=null) item {
-                val branch=obj(a.prefs.getString("workspace:changes:$last","")?:"").optString("branch")
-                Card(modifier=Modifier.fillMaxWidth().combinedClickable(enabled=!busy,onClick={a.openProject(last)},onLongClick={menuProject=last}),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.primaryContainer),shape=RoundedCornerShape(28.dp)) {
-                    Row(Modifier.fillMaxWidth().padding(20.dp),verticalAlignment=Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                            Text(last.substringAfterLast('/'),style=MaterialTheme.typography.titleLarge,color=MaterialTheme.colorScheme.onPrimaryContainer,maxLines=1,overflow=TextOverflow.Ellipsis)
-                            if(branch.isNotEmpty()) Text(branch,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onPrimaryContainer)
+        val filtered = remember(paths, query, last) {
+            paths.filterNot { query.isEmpty() && it == last }.map { it to matches(query, it) }
+                .filter { it.second >= 0 }.sortedBy { it.second }
+        }
+        var utilities by rememberSaveable { mutableStateOf(false) }
+        if (utilities) ModalBottomSheet(onDismissRequest = { utilities = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp)) {
+                Text("Workspace tools", Modifier.padding(horizontal = 20.dp, vertical = 12.dp), style = MaterialTheme.typography.titleLarge)
+                listOf(Triple("Sessions", "sessions", Icons.Default.Terminal), Triple("Debian files", "files", Icons.Outlined.Folder),
+                    Triple("Tools & accounts", "tools", Icons.Default.Tune), Triple("SSH", "ssh", Icons.Default.Dns),
+                    Triple("Packages", "packages", Icons.Default.Inventory2), Triple("Storage", "storage", Icons.Default.Storage)
+                ).forEach { (title, route, icon) ->
+                    ListItem(headlineContent = { Text(title) }, leadingContent = { Icon(icon, null, tint = MaterialTheme.colorScheme.primary) },
+                        trailingContent = { if (route == "sessions" && live > 0) Text("$live active") else Icon(Icons.Default.ChevronRight, null) },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier.clickable { utilities = false; onUtility(route) })
+                }
+            }
+        }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp)) {
+            if (query.isEmpty() && last != null) item {
+                val branch = obj(a.prefs.getString("workspace:changes:$last", "") ?: "").optString("branch")
+                Surface(Modifier.fillMaxWidth().combinedClickable(enabled = !busy, onClick = { a.openProject(last) }, onLongClick = { menuProject = last }),
+                    color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(18.dp)) {
+                    Row(Modifier.padding(start = 18.dp, end = 8.dp, top = 16.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Continue working", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                Icon(Icons.Default.ArrowOutward, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                            }
+                            Text(last.substringAfterLast('/'), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (branch.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                BranchMark()
+                                Text(branch, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
-                        Icon(Icons.Default.ArrowOutward,"Continue",tint=MaterialTheme.colorScheme.onPrimaryContainer)
+                        IconButton(onClick = { menuProject = last }, enabled = !busy) { Icon(Icons.Default.MoreHoriz, "Project actions") }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val shape = RoundedCornerShape(12.dp)
+                    Button(onClick = onNew, enabled = !busy, modifier = Modifier.weight(1f), shape = shape, contentPadding = PaddingValues(6.dp)) {
+                        Icon(Icons.Default.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(5.dp)); Text("New")
+                    }
+                    FilledTonalButton(onClick = onOpen, enabled = !busy, modifier = Modifier.weight(1f), shape = shape, contentPadding = PaddingValues(6.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface)) {
+                        Icon(Icons.Outlined.Folder, null, Modifier.size(18.dp)); Spacer(Modifier.width(5.dp)); Text("Open")
+                    }
+                    FilledTonalButton(onClick = { onUtility("github") }, enabled = !busy, modifier = Modifier.weight(1f), shape = shape, contentPadding = PaddingValues(6.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh, contentColor = MaterialTheme.colorScheme.onSurface)) {
+                        Icon(Icons.Default.Download, null, Modifier.size(18.dp)); Spacer(Modifier.width(5.dp)); Text("Clone")
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { onUtility("sessions") }) {
+                        Icon(Icons.Default.Terminal, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
+                        Text(if (live > 0) "Sessions · $live" else "Sessions")
+                    }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { utilities = true }) {
+                        Icon(Icons.Default.Tune, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Workspace tools")
                     }
                 }
             }
-            item {
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick=onNew,enabled=!busy,modifier=Modifier.weight(1f).heightIn(min=52.dp),contentPadding=PaddingValues(horizontal=8.dp)) {Icon(Icons.Default.Add,null,Modifier.size(18.dp));Spacer(Modifier.width(6.dp));Text("New")}
-                    OutlinedButton(onClick=onOpen,enabled=!busy,modifier=Modifier.weight(1f).heightIn(min=52.dp),contentPadding=PaddingValues(horizontal=8.dp)) {Icon(Icons.Default.FolderOpen,null,Modifier.size(18.dp));Spacer(Modifier.width(6.dp));Text("Open")}
-                    OutlinedButton(onClick={onUtility("github")},enabled=!busy,modifier=Modifier.weight(1f).heightIn(min=52.dp),contentPadding=PaddingValues(horizontal=8.dp)) {Icon(Icons.Default.Download,null,Modifier.size(18.dp));Spacer(Modifier.width(6.dp));Text("Clone")}
-                }
-            }
-            item {Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                listOf((if(live>0)"Sessions $live" else "Sessions") to "sessions","Files" to "files","Tools" to "tools","SSH" to "ssh").forEach {(label,route)->
-                    AssistChip(onClick={onUtility(route)},label={Text(label,Modifier.fillMaxWidth(),textAlign=androidx.compose.ui.text.style.TextAlign.Center,maxLines=1)},modifier=Modifier.weight(1f).heightIn(min=48.dp))
-                }
-            }}
-            item {Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                listOf("Packages" to "packages","Storage" to "storage").forEach {(label,route)->
-                    AssistChip(onClick={onUtility(route)},label={Text(label,Modifier.fillMaxWidth(),textAlign=androidx.compose.ui.text.style.TextAlign.Center,maxLines=1)},modifier=Modifier.weight(1f).heightIn(min=48.dp))
-                }
-            }}
             if(error.isNotEmpty()) item {
                 Card(shape=RoundedCornerShape(20.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.errorContainer)) {
                     Row(Modifier.fillMaxWidth().padding(start=16.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically) {
@@ -279,17 +366,28 @@ object WorkbenchUi {
                     }
                 }
             }
-            if(paths.size>3) item {
-                OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),placeholder={Text("Search projects")},leadingIcon={Icon(Icons.Default.Search,null)},singleLine=true,shape=RoundedCornerShape(20.dp))
+            if (paths.size > 3 || query.isNotEmpty()) item { SearchField(query, "Search projects") { query = it } }
+            if (filtered.isNotEmpty()) item {
+                Text(if (query.isEmpty()) "Other projects" else "Results · ${filtered.size}", Modifier.padding(top = 18.dp, bottom = 6.dp),
+                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            item {Text("Projects",Modifier.padding(top=8.dp),style=MaterialTheme.typography.titleMedium)}
-            items(filtered,key={it.first}) { (p,_) ->
-                val parent=p.substringBeforeLast('/').takeIf {it!="/root/GitHub"}?.replaceFirst(Regex("^/root"),"~")
-                Card(modifier=Modifier.fillMaxWidth().combinedClickable(enabled=!busy,onClick={a.openProject(p)},onLongClick={menuProject=p}),shape=RoundedCornerShape(20.dp)) {
-                    ListItem(headlineContent={Text(p.substringAfterLast('/'),maxLines=1,overflow=TextOverflow.Ellipsis)},supportingContent=parent?.let {{Text(it,maxLines=1,overflow=TextOverflow.Ellipsis)}},leadingContent={Icon(Icons.Default.Folder,null,tint=MaterialTheme.colorScheme.primary)},trailingContent={IconButton(onClick={menuProject=p},enabled=!busy){Icon(Icons.Default.MoreVert,"Project actions: "+p.substringAfterLast('/'))}},colors=ListItemDefaults.colors(containerColor=Color.Transparent))
+            items(filtered, key = { it.first }) { (p, _) ->
+                val parent = p.substringBeforeLast('/').takeIf { it != "/root/GitHub" }?.replaceFirst(Regex("^/root"), "~")
+                Row(Modifier.fillMaxWidth().combinedClickable(enabled = !busy, onClick = { a.openProject(p) }, onLongClick = { menuProject = p })
+                    .heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Folder, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text(p.substringAfterLast('/'), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (parent != null) Text(parent, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    IconButton(onClick = { menuProject = p }, enabled = !busy) { Icon(Icons.Default.MoreHoriz, "Project actions: " + p.substringAfterLast('/'), Modifier.size(20.dp)) }
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
             }
-            if(filtered.isEmpty()) item {Text(if(query.isEmpty()) "No projects yet." else "No matching projects.",Modifier.padding(vertical=12.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)}
+            if (paths.isEmpty() || (query.isNotEmpty() && filtered.isEmpty())) item {
+                Text(if (query.isEmpty()) "Create a project or clone a repository to get started." else "No matching projects.",
+                    Modifier.padding(vertical = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
         menuProject?.let {p->ModalBottomSheet(onDismissRequest={menuProject=null}) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
@@ -346,9 +444,13 @@ object WorkbenchUi {
             if(file.has("content")) FileDocument(a,project,file,busy){viewing=false}
             else Loading.Placeholder()
         } else Column(Modifier.fillMaxSize()) {
-            OutlinedTextField(query,{query=it},Modifier.fillMaxWidth().padding(horizontal=16.dp),placeholder={Text("Find a file")},singleLine=true,leadingIcon={Icon(Icons.Default.Search,null)})
+            Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) { SearchField(query, "Find a file") { query = it } }
             Row(Modifier.fillMaxWidth().padding(start=16.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically) {
-                Text(if(query.isEmpty()) "/$folder" else "Matches",Modifier.weight(1f),style=MaterialTheme.typography.labelLarge,maxLines=1,overflow=TextOverflow.Ellipsis,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                if (folder.isNotEmpty() && query.isEmpty()) IconButton(onClick = { folder = folder.substringBeforeLast('/', "") }, enabled = !busy) {
+                    Icon(Icons.Default.ArrowUpward, "Parent folder", Modifier.size(18.dp))
+                }
+                Text(if (query.isNotEmpty()) "Matches" else folder.ifEmpty { "Project files" }, Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if(importing||(busy&&listing.isNotEmpty())) Box(Modifier.size(48.dp),contentAlignment=Alignment.Center){Loading.Spinner()}
                 else IconButton(onClick={PhoneImport.pick(a,destination)},enabled=!busy){Icon(Icons.Default.FileUpload,"Import from phone")}
                 IconButton(onClick={newFile=true},enabled=!busy){Icon(Icons.AutoMirrored.Filled.NoteAdd,"New file")}
@@ -357,7 +459,16 @@ object WorkbenchUi {
             else LazyColumn(Modifier.weight(1f)) {
                 if(listing.isEmpty()) item {Text(if(query.isEmpty()) "Empty folder" else "No matching files",Modifier.padding(24.dp),color=MaterialTheme.colorScheme.onSurfaceVariant)}
                 items(listing,key={it.getString("path")}) { row -> val path=row.getString("path");val dir=row.getBoolean("directory")
-                    ListItem(headlineContent={Text(if(query.isEmpty())path.substringAfterLast('/') else path,maxLines=2)},leadingContent={Icon(if(dir)Icons.Default.Folder else Icons.Default.Description,null,tint=if(dir)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)},modifier=Modifier.clickable(enabled=!busy){if(dir)folder=path else {viewing=true;a.save("workspace:file","");a.workspace("file",request("path" to path))}})
+                    Row(Modifier.fillMaxWidth().clickable(enabled = !busy) {
+                        if (dir) { folder = path; query = "" }
+                        else { viewing = true; a.save("workspace:file", ""); a.workspace("file", request("path" to path)) }
+                    }.heightIn(min = 48.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Icon(if (dir) Icons.Outlined.Folder else Icons.Default.InsertDriveFile, null, Modifier.size(19.dp),
+                            tint = if (dir) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(if (query.isEmpty()) path.substringAfterLast('/') else path, Modifier.weight(1f), maxLines = 2,
+                            overflow = TextOverflow.Ellipsis, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+                        if (dir) Icon(Icons.Default.ChevronRight, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
         }
@@ -569,10 +680,18 @@ object WorkbenchUi {
 
     @Composable private fun ErrorCard(error:String,dismiss:()->Unit) {
         var expanded by remember(error){mutableStateOf(false)}
-        Card(Modifier.fillMaxWidth().padding(12.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.errorContainer)) {
-            Column(Modifier.padding(12.dp)) {
-                Row(verticalAlignment=Alignment.CenterVertically){Text("Command failed",Modifier.weight(1f),color=MaterialTheme.colorScheme.onErrorContainer);TextButton(onClick={expanded=!expanded}){Text(if(expanded)"Hide" else "Details")};IconButton(onClick=dismiss){Icon(Icons.Default.Close,"Dismiss error")}}
-                if(expanded) SelectionContainer {Text(error,fontFamily=FontFamily.Monospace,fontSize=12.sp)}
+        Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.errorContainer) {
+            Column {
+                Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.ErrorOutline, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
+                    Text("Command failed", Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.labelLarge)
+                    TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Hide" else "Details", color = MaterialTheme.colorScheme.onErrorContainer) }
+                    IconButton(onClick = dismiss) { Icon(Icons.Default.Close, "Dismiss error", Modifier.size(18.dp)) }
+                }
+                if (expanded) SelectionContainer(Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
+                    Text(error, fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 17.sp)
+                }
             }
         }
     }

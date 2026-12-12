@@ -39,9 +39,10 @@ final class ChatStore {
         JSONArray previous=new JSONArray(prefs.getString(key(project),"[]"));
         Map<String,JSONArray> attachmentsByNativeId=new java.util.HashMap<>();
         // A turn's undo checkpoint and tool log follow the native user message that started it onto imported rows.
+        boolean sameSession=result.getString("sessionId").equals(prefs.getString("chatSession:"+engine+":"+project,""));
         Map<String,JSONObject> carriedByUser=new java.util.HashMap<>(),lastAssistantByUser=new java.util.HashMap<>();
         String userNativeId="";
-        for(int n=0;n<previous.length();n++){
+        for(int n=0;(!replace||sameSession)&&n<previous.length();n++){
             JSONObject row=previous.getJSONObject(n);
             if(!engine.equals(row.optString("engine")))continue;
             if("user".equals(row.optString("role"))){userNativeId=row.optString("nativeId");continue;}
@@ -60,7 +61,7 @@ final class ChatStore {
         for(int n=0;n<previous.length();n++){
             JSONObject row=previous.getJSONObject(n);
             if(engine.equals(row.optString("engine"))&&"user".equals(row.optString("role"))&&
-                (!replace||result.getString("sessionId").equals(prefs.getString("chatSession:"+engine+":"+project,"")))){
+                (!replace||sameSession)){
                 JSONArray attachments=row.optJSONArray("attachments");
                 String nativeId=row.optString("nativeId");
                 if(attachments!=null&&attachments.length()>0&&!nativeId.isEmpty())attachmentsByNativeId.put(nativeId,attachments);
@@ -237,13 +238,20 @@ final class ChatStore {
     }
     private void checkSave()throws IOException {if(saveFailure!=null)throw saveFailure;}
     private static String clip(String value,int limit){return value.length()>limit?value.substring(0,limit)+"…":value;}
-    /** Marks every row holding this checkpoint as undone after the workspace restored its files. */
-    static void undone(SharedPreferences prefs,String project,String after,SharedPreferences.Editor edit)throws JSONException {
+    /** Two different replies can leave the same tree, even for identical edits. */
+    static void undone(SharedPreferences prefs,String project,JSONObject result,SharedPreferences.Editor edit)throws JSONException {
+        int restored=result.getJSONArray("restored").length();
+        if(restored==0)return;
         JSONArray history=new JSONArray(prefs.getString(key(project),"[]"));
         for(int n=0;n<history.length();n++){
-            JSONObject checkpoint=history.getJSONObject(n).optJSONObject("checkpoint");
-            if(checkpoint!=null&&after.equals(checkpoint.optString("after")))checkpoint.put("undone",true);
+            JSONObject row=history.getJSONObject(n);
+            if(!row.optString("id").equals(result.optString("messageId")))continue;
+            JSONObject checkpoint=row.optJSONObject("checkpoint");
+            if(checkpoint==null||!checkpoint.getString("before").equals(result.getString("before"))||
+                !checkpoint.getString("after").equals(result.getString("after")))continue;
+            checkpoint.put("undone",true).put("skipped",result.getJSONArray("skipped").length());
+            edit.putString(key(project),history.toString());
+            return;
         }
-        edit.putString(key(project),history.toString());
     }
 }
